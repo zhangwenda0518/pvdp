@@ -348,8 +348,40 @@
       labels();
     };
 
-    load();
-    setTimeout(layout, 400);
+    var started = false;
+    function visible() {
+      return !box.closest('[hidden]') && box.offsetWidth > 0 && box.offsetHeight > 0;
+    }
+    function start() {
+      if (started) return;
+      started = true;
+      load();
+      setTimeout(layout, 400);
+    }
+    if (visible()) {
+      start();
+    } else {
+      // The virome slide is hidden on first paint; wait until the tab is opened
+      // instead of downloading/laying out /data/virome_cloud.json upfront.
+      var mo = null;
+      try {
+        if (window.MutationObserver) {
+          mo = new MutationObserver(function () { if (visible()) { mo.disconnect(); start(); } });
+          mo.observe(document.body, { attributes: true, attributeFilter: ['hidden'], subtree: true });
+        }
+      } catch (e) {}
+      if ('IntersectionObserver' in window) {
+        try {
+          var io = new IntersectionObserver(function (entries) {
+            if (entries.some(function (e) { return e.isIntersecting; })) {
+              io.disconnect(); if (mo) mo.disconnect(); start();
+            }
+          }, { rootMargin: '80px' });
+          io.observe(box);
+        } catch (e) {}
+      }
+      window.addEventListener('resize', function () { if (visible()) start(); });
+    }
   }
 
   if (document.readyState === 'loading') {
