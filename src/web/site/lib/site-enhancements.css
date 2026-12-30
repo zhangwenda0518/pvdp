@@ -1,0 +1,17 @@
+/* Global interaction and performance polish, loaded by site-nav on every page. */
+:root { --pvdp-focus: #1f6fa9; }
+html { scroll-behavior: smooth; }
+body { text-rendering: optimizeLegibility; }
+:where(button,a,input,select,textarea):focus-visible { outline: 3px solid color-mix(in srgb, var(--pvdp-focus) 72%, white); outline-offset: 2px; }
+img { content-visibility: auto; }
+input[type="checkbox"], input[type="radio"] { width:18px; height:18px; vertical-align:-3px; accent-color:#1f6fa9; }
+main > section, main > .section, main > .card-grid, main > .results-panel { content-visibility: auto; contain-intrinsic-size: 1px 420px; }
+.pvdp-top { position: fixed; right: 18px; bottom: 18px; z-index: 9000; width: 40px; height: 40px; border: 1px solid #cbdbe7; border-radius: 50%; background: #fff; color: #1a5276; box-shadow: 0 4px 14px #10283c1f; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .16s ease, transform .16s ease; }
+.pvdp-top.is-visible { opacity: 1; pointer-events: auto; }
+.pvdp-top:hover { transform: translateY(-2px); }
+@media (max-width: 640px) { .pvdp-top { right: 12px; bottom: 12px; } :where(table) { max-width: 100%; } }
+@media (max-width: 700px) {
+  :where(button, input, select, textarea, [role="button"]) { min-height:34px; }
+  input[type="checkbox"], input[type="radio"] { width:22px; height:22px; vertical-align:-4px; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; } }
