@@ -1,6 +1,9 @@
 (function(){
 'use strict';
 var BASE = '/data/virus_pages/';
+var APP_V='';
+try{APP_V=new URL(document.currentScript.src).searchParams.get('v')||'';}catch(e){}
+function assetUrl(name){return BASE+name+(APP_V?'?v='+encodeURIComponent(APP_V):'');}
 var MODULE = String(window.VIRUSPAGE_MODULE || document.documentElement.getAttribute('data-module') || 'overview').toLowerCase();
 var INDEX=null, ALIASES=null, META=null, CURRENT=null, LANDING=null;
 var LITFIG_SLUGS={'tobamovirus-fructirugosum':1,'emaravirus-tritici':1,'begomovirus-cucurbitae':1,'crinivirus-tomatichlorosis':1,'emaravirus-cajani':1,'potyvirus-glycitessellati':1};
@@ -437,7 +440,7 @@ function adaptLiteIndex(doc){
 }
 function loadFullIndex(){
   if(FULL_INDEX_PROMISE) return FULL_INDEX_PROMISE;
-  FULL_INDEX_PROMISE=fetchJSON(BASE+'index.json').then(function(idx){
+  FULL_INDEX_PROMISE=fetchJSON(assetUrl('index.json')).then(function(idx){
     INDEX=idx; INDEX_FULL=true;
     refreshRelated();
     return idx;
@@ -451,7 +454,7 @@ function loadFullIndex(){
 }
 var LITE_INDEX_PROMISE=null;
 function loadLiteIndex(){
-  if(!LITE_INDEX_PROMISE) LITE_INDEX_PROMISE=fetchJSON(BASE+'index_lite.json').then(adaptLiteIndex).catch(function(){return null;});
+  if(!LITE_INDEX_PROMISE) LITE_INDEX_PROMISE=fetchJSON(assetUrl('index_lite.json')).then(adaptLiteIndex).catch(function(){return null;});
   return LITE_INDEX_PROMISE;
 }
 function loadSearchIndex(){
@@ -539,16 +542,35 @@ function entityRichness(e){
   return Object.keys(c).reduce(function(a,k){return a+(Number(c[k])||0);},0);
 }
 function byRichness(a,b){ return entityRichness(b)-entityRichness(a); }
+function unifiedCanonNames(q){
+  if(!q||!window.VirusSearch||typeof window.VirusSearch.canonicalOf!=='function') return [];
+  if(typeof window.VirusSearch.isLoaded==='function'&&!window.VirusSearch.isLoaded()) return [];
+  try{ return window.VirusSearch.canonicalOf(q)||[]; }catch(e){ return []; }
+}
+function unifiedReady(){
+  if(!window.VirusSearch||typeof window.VirusSearch.load!=='function') return Promise.resolve(false);
+  if(typeof window.VirusSearch.isLoaded==='function'&&window.VirusSearch.isLoaded()) return Promise.resolve(true);
+  return Promise.resolve(window.VirusSearch.load()).catch(function(){return false;});
+}
 function exactEntities(q){
   if(!q||!INDEX) return [];
-  var n=searchNorm(q), s=slugify(q);
+  var n=searchNorm(q), s=slugify(q), qid=String(q||'').trim().toUpperCase();
+  var cans=unifiedCanonNames(q).map(searchNorm);
   var e=INDEX.entities, out=[], seen={};
   function add(x){ if(x&&!seen[x.s]){seen[x.s]=1;out.push(x);} }
-  for(var i=0;i<e.length;i++) if(e[i].s===q||e[i].s===s) add(e[i]);
+  for(var i=0;i<e.length;i++){
+    if(e[i].s===q||e[i].s===s) add(e[i]);
+    var vid=String(e[i].virus_id||'').toUpperCase();
+    if(vid && (vid===qid || vid===('PVDB-'+qid))) add(e[i]);
+  }
   for(var j=0;j<e.length;j++){
     var x=e[j];
     if(searchNorm(x.n)===n||searchNorm(x.i)===n||(x.z&&searchNorm(x.z)===n)) add(x);
     else if(x.a&&x.a.some(function(a){return searchNorm(a)===n;})) add(x);
+    else if(cans.length){
+      var fields=[x.n,x.i,x.z].concat(x.a||[]).filter(Boolean).map(searchNorm);
+      if(fields.some(function(v){return cans.indexOf(v)>=0;})) add(x);
+    }
   }
   return out;
 }
@@ -559,7 +581,12 @@ function exactEntity(q){
 function fuzzyEntities(q,limit){
   if(!q||!INDEX) return [];
   var n=searchNorm(q);
+  var cans=unifiedCanonNames(q).map(searchNorm);
   var out=INDEX.entities.filter(function(e){
+    if(cans.length){
+      var fields=[e.n,e.i,e.z].concat(e.a||[]).filter(Boolean).map(searchNorm);
+      if(fields.some(function(v){return cans.indexOf(v)>=0;})) return true;
+    }
     return searchNorm(e.n).indexOf(n)>=0||searchNorm(e.i).indexOf(n)>=0||
       (e.z&&searchNorm(e.z).indexOf(n)>=0)||
       (e.a&&e.a.some(function(a){return searchNorm(a).indexOf(n)>=0;}));
@@ -593,10 +620,16 @@ function suggestEntities(q,limit){
   if(!q||!INDEX) return [];
   var base=searchNorm(q);
   if(base.length<2) return [];
+  var cans=unifiedCanonNames(q).map(searchNorm);
   var out=[];
   INDEX.entities.forEach(function(e){
     var best=99;
+    if(cans.length){
+      var all=[e.n,e.i,e.z].concat(e.a||[]).filter(Boolean).map(searchNorm);
+      if(all.some(function(v){return cans.indexOf(v)>=0;})) best=-1;
+    }
     [e.n,e.i].concat(e.a||[]).forEach(function(t){
+      if(best<0) return;
       var v=searchNorm(t);
       if(!v) return;
       if(v.indexOf(base)===0||base.indexOf(v)===0){ best=0; return; }
@@ -604,7 +637,7 @@ function suggestEntities(q,limit){
       if(d<best) best=d;
     });
     var zh=searchNorm(e.z||'');
-    if(zh&&(zh.indexOf(base)===0||base.indexOf(zh)===0)) best=0;
+    if(best>=0&&zh&&(zh.indexOf(base)===0||base.indexOf(zh)===0)) best=0;
     if(best<=2) out.push({e:e,d:best});
   });
   out.sort(function(x,y){return x.d-y.d||byRichness(x.e,y.e);});
@@ -615,13 +648,18 @@ function resolveQuery(q){
   var hits=exactEntities(q);
   if(hits.length===1) return Promise.resolve(hits[0]);
   if(hits.length>1) return Promise.resolve(null);
-  return fetchJSON(BASE+'aliases.json').then(function(doc){
+  return Promise.resolve(unifiedReady()).then(function(){
+    var h2=exactEntities(q);
+    if(h2.length===1) return h2[0];
+    if(h2.length>1) return null;
+    return fetchJSON(assetUrl('aliases.json')).then(function(doc){
     ALIASES=doc;
     var al=doc.aliases||{};
     var slug=al[searchNorm(q)]||al[norm(q)];
     if(!slug) return null;
     var list=INDEX.entities.filter(function(e){return e.s===slug;});
     return list.length===1?list[0]:null;
+    }).catch(function(){return null;});
   }).catch(function(){return null;});
 }
 function openSlug(slug){
@@ -661,9 +699,16 @@ function bindSearch(input){
       var ready=FULL_INDEX_PROMISE||loadSearchIndex().then(function(lite){
         return lite?null:loadFullIndex();
       });
-      ready.then(function(){
+      Promise.all([ready, unifiedReady()]).then(function(){
         if(document.activeElement===input&&input.value.trim()===q) showResults(fuzzyEntities(q,9),q);
       }).catch(function(){});
+      return;
+    }
+    if(window.VirusSearch&&typeof window.VirusSearch.isLoaded==='function'&&!window.VirusSearch.isLoaded()){
+      showResults(fuzzyEntities(q,9),q);
+      unifiedReady().then(function(){
+        if(document.activeElement===input&&input.value.trim()===q) showResults(fuzzyEntities(q,9),q);
+      });
       return;
     }
     showResults(fuzzyEntities(q,9),q);
@@ -1090,34 +1135,49 @@ function renderPrintHead(b){
     ' · '+esc(location.origin+location.pathname+'?v='+encodeURIComponent(b.slug))+
     ' · build '+esc(buildDateISO()||L('Not recorded','暂无记录'));
 }
-function renderKPIs(b){
-  var c=b.counts||{},g=b.genome||{};
-  var defs=[
-    ['diseases','Diseases','病害','dossier','diseases'],
-    ['hosts','Hosts','宿主','dossier','hosts'],
-    ['vectors','Vectors','媒介','dossier','vectors'],
-    ['symptoms','Symptoms','症状','dossier','symptoms'],
-    ['photos','Photos','图片','dossier','photos'],
-    ['regulations','Regulations','国家规定','regulation','regulations'],
-    ['outbreaks','Reports','检疫事件','regulation','outbreaks'],
-    ['control_strategies','Control','防治','control','control'],
-    ['primers','Primers','引物','control','primers'],
-    ['dpv','DPV','DPV','overview','dpv'],
-    ['eppo','EPPO','EPPO','overview','eppo']
+function renderProfileSummary(b){
+  var c=b.counts||{},g=b.genome||{},slug=b.slug;
+  var groups=[
+    {key:'sequence',en:'Sequence',zh:'序列',items:[
+      ['genbank','GenBank records','GenBank 序列记录',g.n_full||0,'sequence','sequences']
+    ]},
+    {key:'distribution',en:'Distribution',zh:'地理分布',items:[
+      ['countries','Countries','国家/地区',g.n_countries||0,'distribution','countries']
+    ]},
+    {key:'dossier',en:'Dossier',zh:'档案',items:[
+      ['diseases','Diseases','病害',c.diseases||0,'dossier','diseases'],
+      ['hosts','Hosts','宿主',c.hosts||0,'dossier','hosts'],
+      ['vectors','Vectors','媒介',c.vectors||0,'dossier','vectors'],
+      ['symptoms','Symptoms','症状',c.symptoms||0,'dossier','symptoms'],
+      ['photos','Photos','图片',c.photos||0,'dossier','photos']
+    ]},
+    {key:'regulation',en:'Regulation',zh:'监管',items:[
+      ['regulations','Regulations','监管记录',c.regulations||0,'regulation','regulations'],
+      ['reports','Reports','报告',c.outbreaks||0,'regulation','outbreaks']
+    ]},
+    {key:'control',en:'Control',zh:'防治',items:[
+      ['control','Control records','防治记录',c.control_strategies||c.control_records||0,'control','control'],
+      ['primers','Primers','引物',c.primers||0,'control','primers'],
+      ['lamp','LAMP sets','LAMP 检测',c.lamp||0,'control','primers']
+    ]}
   ];
-  var extra=[['genbank','GenBank','序列记录','sequence','sequences',g.n_full||0]];
-  var out=[];
-  defs.concat(extra).forEach(function(d){
-    var val=d[5]!=null?d[5]:(c[d[0]] || (d[0]==='control_strategies'?c.control_records:0) ||
-      (d[0]==='primers'?(c.lamp||c.detection_records||0):0));
-    if(!val) return;
-    var href=moduleHref(d[3],b.slug)+'#'+d[4];
-    out.push('<a class="kpi" href="'+esc(href)+'"><b>'+fmt(val)+'</b><span>'+esc(L(d[1],d[2]))+'</span></a>');
-  });
-  var el=document.getElementById('kpis');
-  if(!el) return;
-  el.classList.remove('cov');
-  el.innerHTML=out.join('');
+  var groupsHtml=groups.map(function(group){
+    var items=group.items.filter(function(item){return Number(item[3])>0;});
+    if(!items.length) return '';
+    var href=moduleHref(group.key,slug);
+    return '<div class="summary-group summary-'+group.key+'">'+
+      '<div class="summary-group-head"><h3>'+esc(L(group.en,group.zh))+'</h3>'+
+      '<a href="'+esc(href)+'">'+esc(L('Open module','打开模块'))+' ↗</a></div>'+
+      '<div class="summary-cards">'+items.map(function(item){
+        var target=moduleHref(item[4],slug)+'#'+item[5];
+        return '<a class="summary-card" href="'+esc(target)+'" title="'+esc(L('Open '+item[1], '打开'+item[2]))+'">'+
+          '<b>'+fmt(item[3])+'</b><span>'+esc(L(item[1],item[2]))+'</span>'+
+          '<small>'+esc(L('Open details','查看详情'))+' ↗</small></a>';
+      }).join('')+'</div></div>';
+  }).join('');
+  return '<div class="summary-intro"><div><p class="eyebrow">'+esc(L('At a glance','档案概览'))+'</p>'+
+    '<p>'+esc(L('Counts are grouped by module. Select a card to open the corresponding section.','统计按模块分组，点击卡片进入对应模块和子页面。'))+'</p></div>'+
+    '<span class="summary-note">'+esc(L('Module badges show total items / records.','模块徽章显示项目/记录总数。'))+'</span></div>'+groupsHtml;
 }
 function metaBuildHtml(){
   if(!META) return '';
@@ -3054,7 +3114,7 @@ function loadModuleData(b){
     });
   } else if(MODULE==='distribution'){
     var root=document.getElementById('dist');
-    if(root && window.mountDistribution) window.mountDistribution(root,b.slug);
+    if(root && window.mountDistribution) window.mountDistribution(root,b.slug,b);
     else if(root) root.querySelector('#status').textContent=L('Distribution script unavailable.','分布脚本加载失败。');
   } else if(MODULE==='dossier'){
     lazySection('hosts',function(){plotHostGenus(b.hosts?b.hosts.rows||[]:[]);});
@@ -3400,12 +3460,22 @@ function showStructure(p) {
   if (meta) meta.textContent = (p.product || p.acc || '') + ' · pLDDT ' + (p.plddt == null ? '—' : fmt(p.plddt));
   host.innerHTML = '<span class="omics-note" style="padding:12px;display:block">' +
     esc(L('Loading 3D model…', '正在载入三维模型…')) + '</span>';
-  var fmtType = String(p.fmt || (/\.cif$/i.test(p.url || '') ? 'cif' : 'pdb'));
+  var fmtType = String(p.fmt || (/\.cif(?:\.gz)?(?:\?|#|$)/i.test(p.url || '') ? 'cif' : 'pdb'));
   return load3Dmol().then(function () {
-    return svModelUrl(p).then(function (url) {
-      return fetch(url, { cache: 'force-cache' }).then(function (r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.text();
+    return svModelUrl(p);
+  }).then(function (url) {
+    return fetch(url, { cache: 'force-cache' }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (!/\.gz(?:\?|#|$)/i.test(url)) return r.text();
+      return r.arrayBuffer().then(function (buf) {
+        var bytes = new Uint8Array(buf);
+        if (bytes.length < 2 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) {
+          return new TextDecoder().decode(bytes);
+        }
+        if (typeof DecompressionStream === 'undefined') {
+          throw new Error(L('gzip decompression unsupported', 'gzip 解压不受支持'));
+        }
+        return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
       });
     });
   }).then(function (text) {
@@ -4778,6 +4848,7 @@ function moduleCount(key,b){
   var c=b.counts||{}, g=b.genome||{};
   if(key==='overview') return 0;
   if(key==='sequence') return g.n_full||g.n_complete||g.n_refseq||0;
+  if(key==='distribution') return c.countries||g.n_countries||0;
   if(key==='dossier') return (c.diseases||0)+(c.hosts||0)+(c.vectors||0)+(c.symptoms||0)+(c.photos||0);
   if(key==='regulation') return (c.regulations||0)+(c.outbreaks||0);
   if(key==='control') return (c.control_strategies||0)+(c.primers||0)+(c.lamp||0);
@@ -4854,11 +4925,12 @@ function renderModuleTabs(b){
   el.innerHTML=MODULES.map(function(m){
     var count=moduleCount(m.key,b);
     var isOn=m.key===MODULE;
+    var label=L(m.en,m.zh),countLabel=count?(fmt(count)+' '+L('items','条记录')):'';
     return '<a href="'+moduleHref(m.key,slug)+'" style="--tc:'+m.color+'" class="'+(isOn?'on':'')+'"'+
-      (isOn?' aria-current="page"':'')+' title="'+esc(L(m.en,m.zh))+'">'+
+      (isOn?' aria-current="page"':'')+' title="'+esc(label+(count?' · '+countLabel:''))+'">'+
       '<span class="tic" aria-hidden="true">'+vpModuleIcon(m.key)+'</span>'+
-      '<span class="tlabel">'+esc(L(m.en,m.zh))+'</span>'+
-      (count?'<span class="n">'+fmt(count)+'</span>':'')+'</a>';
+      '<span class="tlabel">'+esc(label)+'</span>'+
+      (count?'<span class="n">'+fmt(count)+' <small>'+esc(L('items','条记录'))+'</small></span>':'')+'</a>';
   }).join('');
 }
 /* ── Reading path: one narrative over the parallel module pages ───────── */
@@ -4895,7 +4967,7 @@ function renderNextStep(b){
 }
 var NAV_GROUPS={
   overview:[
-    {key:'core',en:'Overview',zh:'总览',members:['basic','ai','links']}
+    {key:'core',en:'Overview',zh:'总览',members:['profile-summary','basic','ai','links']}
   ],
   sequence:[
     {key:'seq',en:'Sequences & structure',zh:'序列与结构',members:['references','genome','cds','rna','structures']},
@@ -5050,6 +5122,7 @@ function moduleSections(b){
     secs.push(sec('resistance','Resistance Genes & Compounds','抗性基因与化合物','<div id="resistance-content" class="omics-loading"><span class="spin"></span>Loading resistance and compound records…</div>'));
     secs.push(sec('primers','Primers & Detection','引物与检测','<div id="primers-content" class="omics-loading"><span class="spin"></span>Loading primers and LAMP sets…</div>',((b.counts&&b.counts.primers)||0)+((b.counts&&b.counts.lamp)||0)||''));
   } else {
+    secs.push(sec('profile-summary','Profile summary','档案概览',renderProfileSummary(b)));
     secs.push(sec('basic','Basic Information','基本信息',renderBasic(b)));
     if(window.profileHistory) secs.push(sec('history','Historical records & surveillance','历史记录与监测','<div id="vh" aria-live="polite"></div>'));
     secs.push(sec('ai','AI Summary','智能综述',renderAISection(b)));
@@ -5108,19 +5181,42 @@ function injectSecLinks(){
     if(html) right.insertAdjacentHTML('afterbegin',html);
   });
 }
+function publishPageEntity(b){
+  var g=b&&b.genome||{}, c=b&&b.counts||{};
+  window.PVDB_PAGE_ENTITY={
+    schema:'pvdb-page-entity/1',
+    page:'/viruspage/',
+    slug:b&&b.slug||'',
+    virus_id:b&&b.virus_id||'',
+    canonical:b&&(b.name||b.canonical)||'',
+    ictv_species:b&&(b.ictv||b.ictv_species)||'',
+    acronyms:(b&&Array.isArray(b.acronyms)?b.acronyms:[]).slice(0,12),
+    ids:b&&b.ids||{},
+    counts:c,
+    host_count_definitions:{
+      profile_normalized:b&&c.hosts,
+      metadata_reported:b&&g.n_hosts_metadata,
+      curated_reported:b&&g.n_hosts_curated,
+      host_source:b&&g.host_source||''
+    },
+    data_version:b&&(b.data_version||b.generated)||'',
+    sections:(typeof MODULES!=='undefined'&&Array.isArray(MODULES)?MODULES:[]).map(function(m){
+      return {id:m.key,title_en:m.en||m.key,title_zh:m.zh||m.key};
+    }),
+    source_page:'/viruspage/?v='+encodeURIComponent((b&&b.slug||''))+'#ai'
+  };
+}
 function renderBundle(b){
   CURRENT=b;
+  // Expose only the resolved public slug (including when opened via an alias).
+  document.getElementById('app').dataset.profileSlug=b.slug||'';
+  publishPageEntity(b);
   resetLazy();
   document.getElementById('app').hidden=false;
   document.getElementById('landing').hidden=true;
   document.getElementById('error').hidden=true;
   renderHero(b);
   renderPrintHead(b);
-  renderKPIs(b);
-  var counts=document.getElementById('profile-counts');
-  if(counts){
-    counts.hidden=!document.getElementById('kpis').childElementCount;
-  }
   var secs=moduleSections(b);
   var only=new URLSearchParams(location.search).get('only');
   if(only) secs=secs.filter(function(s){return s.id===only;});
@@ -5272,7 +5368,7 @@ function loadProfile(q){
   var hits=exactEntities(q);
   var p;
   if(hits.length) p=Promise.resolve(hits);
-  else if(q&&slugify(q)) p=fetchJSON(BASE+'aliases.json').then(function(doc){
+  else if(q&&slugify(q)) p=fetchJSON(assetUrl('aliases.json')).then(function(doc){
     ALIASES=doc;
     var al=doc.aliases||{};
     var s=al[searchNorm(q)]||al[norm(q)];
@@ -5374,6 +5470,8 @@ window.addEventListener('beforeprint',function(){
   Array.prototype.forEach.call(document.querySelectorAll('details'),function(d){d.open=true;});
 });
 function boot(){
+  // Unified virus entity index (abbreviations / isolates / TaxIDs / IDs).
+  try{ unifiedReady(); }catch(e){}
   // site-nav.js injects #pvdb-nav as body.firstChild on DOMContentLoaded;
   // re-assert the skip link as the first focusable element afterwards.
   var skip=document.querySelector('a.skip');
@@ -5398,14 +5496,14 @@ function boot(){
   var q=currentQuery();
   var pv=new URLSearchParams(location.search).get('v');
   var directSlug=(pv&&/^[a-z0-9][a-z0-9-]*$/i.test(pv))?slugify(pv):'';
-  var metaReady=fetchJSON(BASE+'meta.json').then(function(m){META=m;}).catch(function(){});
+  var metaReady=fetchJSON(assetUrl('meta.json')).then(function(m){META=m;}).catch(function(){});
   function showIndexError(err){
     showError(L('The profile index is temporarily unavailable. Please retry or open Explorer.','档案索引暂时不可用，请重试或打开病毒浏览器。'));
   }
   function bootLanding(){
     /* The landing page only needs 12 profiles + a total; the 1.1 MB index is
        not fetched until the user actually searches. */
-    fetchJSON(BASE+'landing.json').then(function(l){
+    fetchJSON(assetUrl('landing.json')).then(function(l){
       LANDING=l;
       document.getElementById('loading').hidden=true;
       showLanding();
@@ -5417,10 +5515,13 @@ function boot(){
     });
   }
   function bootWithQuery(){
-    loadSearchIndex().then(function(lite){
-      if(!lite) return loadFullIndex();
-      return null;
-    }).then(function(){
+    Promise.all([
+      loadSearchIndex().then(function(lite){
+        if(!lite) return loadFullIndex();
+        return null;
+      }),
+      unifiedReady()
+    ]).then(function(){
       document.getElementById('loading').hidden=true;
       loadProfile(q);
     }).catch(showIndexError);
