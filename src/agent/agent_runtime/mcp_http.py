@@ -45,6 +45,21 @@ from .envelope import fail
 from .registry import CallContext, ToolRegistry
 from .tokens import QuotaExceeded, TokenStore, scope_satisfies
 
+CURRENT_SUBJECT: ContextVar[Optional[str]] = ContextVar("pvdb_agent_subject", default=None)
+
+
+def storage_subject(record):
+    """Return the stable owner subject shared by Web and MCP surfaces.
+
+    Only verified token-store records may supply owner, never client arguments.
+    Tokens belonging to the same signed-in user share one storage partition;
+    token rotation/revocation keeps working because auth/quota still use the
+    token id. Admin-created tokens without an owner retain per-token isolation.
+    """
+    owner = str(record.get("owner") or "").strip()
+    return owner or record["id"]
+
+
 CURRENT_TOKEN_ID: ContextVar[Optional[str]] = ContextVar("pvdb_agent_token_id", default=None)
 CURRENT_TOKEN_SCOPE: ContextVar[str] = ContextVar("pvdb_agent_token_scope", default="read")
 DEFAULT_HELP_URL = "/help/mcp.html#token"
@@ -64,6 +79,11 @@ Workflow:
    unknown, never zero; an empty result means "no record in this snapshot",
    not proof of absence. Use evidence levels (curated / curated association /
    GenBank record / literature mention / predicted) when answering.
+6. Query contract (pvdp-query-contract/1): dataset_query/aggregate_dataset run
+   strict with match_rule=exact. Report data_scope, applied_filters,
+   total_matched, returned_rows, dataset_version and collection_fingerprint;
+   never present ignored filters or an unsupported data_scope as applied.
+   Tool results include structuredContent matching the published outputSchema.
 """
 
 
@@ -72,6 +92,38 @@ def _seconds_to_utc_midnight() -> int:
     now = datetime.now(timezone.utc)
     next_day = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     return max(1, int((next_day - now).total_seconds()))
+
+
+MCP_CATALOG_SCHEMA = "pvdp-mcp-tool-catalog/1"
+
+
+def _tool_group(tool: Any) -> str:
+    """Stable public tool group name used by catalogs, docs and capability checks."""
+    name = str(getattr(tool, "name", "") or "")
+    if name in {
+        "api_catalog", "pvdp_dictionary", "pvdp_output_guide", "resolve_virus_name",
+    }:
+        return "catalog"
+    if name in {"aggregate_dataset", "cohort_report"}:
+        return "aggregate"
+    if name in {
+        "pvdp_dashboard", "pvdp_visual_evidence", "get_structures", "get_molecular_phylogeny",
+    }:
+        return "visual"
+    if name == "local_browser_tool" or name.startswith("browser_"):
+        return "browser"
+    if name in {
+        "note_save", "note_search", "read_persisted_result", "load_skill_resource",
+    } or any(k in name for k in ("memory", "compute", "schedule", "cron", "note")):
+        return "workspace"
+    if name in {
+        "submit_analysis", "submit_task", "get_analysis_status", "wait_for_analysis",
+        "get_analysis_events", "get_analysis_result", "export_task_result",
+        "cancel_analysis", "list_analyses", "reply_analysis", "retry_analysis",
+        "similarity_search", "get_similarity_result", "design_primers", "classify_contigs",
+    }:
+        return "provenance" if getattr(tool, "read_only", False) else "audit"
+    return "query"
 
 
 def _scope_violation(raw: bytes, registry: Optional[ToolRegistry]) -> Optional[str]:
@@ -188,11 +240,13 @@ class BearerAuthMiddleware:
                 return await receive()
 
             receive = replay_receive
+        subject_reset = CURRENT_SUBJECT.set(storage_subject(record))
         reset = CURRENT_TOKEN_ID.set(record["id"])
         reset_scope = CURRENT_TOKEN_SCOPE.set(scope_value)
         try:
             await self.app(scope, receive, send)
         finally:
+            CURRENT_SUBJECT.reset(subject_reset)
             CURRENT_TOKEN_ID.reset(reset)
             CURRENT_TOKEN_SCOPE.reset(reset_scope)
 
@@ -212,8 +266,7 @@ def create_mcp_server(registry: ToolRegistry, token_store: TokenStore, *,
             tool_list_cache[key] = registry.mcp_tools(read_only_only=(key == "read"))
         return list(tool_list_cache[key])
 
-    @server.call_tool()
-    async def _call_tool(name: str, arguments: Optional[Dict[str, Any]]) -> List[types.TextContent]:
+    async def _call_tool(name: str, arguments: Optional[Dict[str, Any]]) -> types.CallToolResult:
         token_id = CURRENT_TOKEN_ID.get()
         if not token_id:
             # Should never happen behind BearerAuthMiddleware; fail closed.
@@ -229,7 +282,9 @@ def create_mcp_server(registry: ToolRegistry, token_store: TokenStore, *,
                 fail("insufficient_scope",
                      "Token scope 'read' cannot call side-effecting tool %r." % name,
                      help_url=DEFAULT_HELP_URL), ensure_ascii=False))
-        ctx = CallContext(token_id=token_id)
+        # Legacy handlers use ctx.token_id as their storage partition. Authentication,
+        # revocation, quota charging and scope remain credential-specific.
+        ctx = CallContext(token_id=CURRENT_SUBJECT.get() or token_id)
         # Tool handlers may perform slow HTTP/IO calls; keep the ASGI event
         # loop free so concurrent MCP requests and /health stay responsive.
         text, is_error = await run_in_threadpool(
@@ -241,10 +296,27 @@ def create_mcp_server(registry: ToolRegistry, token_store: TokenStore, *,
                 fail("quota_exceeded", "Daily byte quota exhausted; retry after %d seconds."
                      % exc.retry_after, help_url=DEFAULT_HELP_URL), ensure_ascii=False))
         if is_error:
-            # The lowlevel MCP decorator turns exceptions into isError=true with
-            # str(exc) as the text block, which is our JSON error envelope.
+            # Manual handler turns exceptions into isError=true with str(exc)
+            # as the text block, which is our JSON error envelope.
             raise RuntimeError(text)
-        return [types.TextContent(type="text", text=text)]
+        payload = None
+        try:
+            payload = json.loads(text)
+        except (TypeError, ValueError):
+            payload = None
+        extra = {"structuredContent": payload} if isinstance(payload, dict) else {}
+        return types.CallToolResult(
+            content=[types.TextContent(type="text", text=text)], isError=False, **extra)
+
+    async def _call_tool_handler(req: types.CallToolRequest) -> types.ServerResult:
+        try:
+            result = await _call_tool(req.params.name, (req.params.arguments or {}))
+            return types.ServerResult(result)
+        except Exception as e:  # noqa: BLE001 - protocol errors carry JSON envelope text
+            return types.ServerResult(types.CallToolResult(
+                content=[types.TextContent(type="text", text=str(e))], isError=True))
+
+    server.request_handlers[types.CallToolRequest] = _call_tool_handler
 
     # -- read-only MCP Resources ------------------------------------------
     resource_defs = [
@@ -275,26 +347,41 @@ def create_mcp_server(registry: ToolRegistry, token_store: TokenStore, *,
             return resource_cache[key]
         if key == "pvdb://agent/tools":
             rows = []
+            groups: Dict[str, int] = {}
             for tool in registry.tools():
                 if not tool.read_only or tool.destructive:
                     continue
+                group = _tool_group(tool)
+                groups[group] = groups.get(group, 0) + 1
                 rows.append({
                     "name": tool.name, "title": tool.title,
                     "description": tool.description[:400],
+                    "group": group,
                     "cost_class": tool.cost_class, "open_world": bool(tool.open_world),
                     "egress": tool.egress,
                 })
-            payload = {"server": "plant-virus-db-agent", "count": len(rows),
-                       "scope": "read", "tools": rows}
+            payload = {"schema": MCP_CATALOG_SCHEMA,
+                       "server": "plant-virus-db-agent",
+                       "registry_version": getattr(registry, "version", "") or "",
+                       "snapshot": getattr(registry, "snapshot", "") or "",
+                       "count": len(rows), "scope": "read",
+                       "groups": dict(sorted(groups.items())), "tools": rows}
             value = (json.dumps(payload, ensure_ascii=False), "application/json")
             resource_cache[key] = value
             return value
         if key == "pvdb://agent/snapshot":
             read_only = registry.mcp_tools(read_only_only=True)
             payload = {"server": "plant-virus-db-agent",
+                       "schema": "pvdp-mcp-snapshot/1",
                        "registry_version": getattr(registry, "version", "") or "",
                        "snapshot": getattr(registry, "snapshot", "") or "",
                        "read_only_tools": len(read_only),
+                       "capabilities": {
+                           "tools": True, "resources": True, "prompts": True,
+                           "scopes": ["read", "write"],
+                           "catalog_schema": MCP_CATALOG_SCHEMA,
+                           "pagination": {"page": "1-based", "page_size": "max 100 in MCP"},
+                       },
                        "source": getattr(registry, "source", "") or ""}
             value = (json.dumps(payload, ensure_ascii=False), "application/json")
             resource_cache[key] = value
@@ -314,6 +401,10 @@ def create_mcp_server(registry: ToolRegistry, token_store: TokenStore, *,
                 "- Mutating tools require a write token and explicit confirmation in the agent UI.",
                 "- Large tool results persist as owner-scoped `art_...` artifacts readable with",
                 "  `read_persisted_result`.",
+                "- Tool groups: catalog.* (discovery), query.* (rows/profile), aggregate.* (counts),",
+                "  visual.* (charts/structures), browser.* (live-page context), workspace.*",
+                "  (notes/artifacts/compute), audit.* and provenance.* (validation/receipts).",
+                "- Call `resources/read` on `pvdb://agent/tools` for schema, versions and groups.",
             ]
             value = (chr(10).join(guide_lines) + chr(10), "text/markdown")
             resource_cache[key] = value
