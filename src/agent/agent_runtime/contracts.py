@@ -41,11 +41,17 @@ STEP_LINE_RE = re.compile(r"(?m)^\s*(?:\d+[.)、]|[-*]\s+[^:\n]{2,})")
 
 
 def _tool_names(observed: List[Dict[str, Any]]) -> Tuple[set, List[str]]:
+    """Return observed tool names and *unrecovered* tool error codes.
+
+    A failed call that the same tool later completes successfully in the same
+    turn (the common invalid-arguments -> self-corrected retry loop) is
+    recovered evidence gathering: the answer has no evidence gap to disclose.
+    Only errors with no later success from the same tool are returned.
+    """
+    items = [item for item in (observed or []) if isinstance(item, dict)]
     names = set()
-    errors: List[str] = []
-    for item in observed or []:
-        if not isinstance(item, dict):
-            continue
+    failed: List[Tuple[int, str, str]] = []
+    for index, item in enumerate(items):
         name = str(item.get("tool") or "")
         if name:
             names.add(name)
@@ -55,7 +61,15 @@ def _tool_names(observed: List[Dict[str, Any]]) -> Tuple[set, List[str]]:
             if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
                 code = str(payload["error"].get("code") or "")
             if code != "confirmation_required":
-                errors.append(code or "error")
+                failed.append((index, name, code or "error"))
+    errors: List[str] = []
+    for index, name, code in failed:
+        recovered = bool(name) and any(
+            not later.get("is_error") and str(later.get("tool") or "") == name
+            for later in items[index + 1:]
+        )
+        if not recovered:
+            errors.append(code)
     return names, errors
 
 
