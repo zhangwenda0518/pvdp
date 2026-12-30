@@ -1,0 +1,21 @@
+[
+  {
+    "name": "uniprot",
+    "url": "https://rest.uniprot.org/mcp",
+    "read_only": true,
+    "timeout": 15
+  },
+  {
+    "name": "mobidb",
+    "url": "https://mcp.mobidb.org/mcp",
+    "read_only": true,
+    "timeout": 20,
+    "exclude_tools": ["downloadDataset"]
+  },
+  {
+    "name": "interpro",
+    "url": "https://www.ebi.ac.uk/interpro/mcp",
+    "read_only": true,
+    "timeout": 20
+  }
+]
