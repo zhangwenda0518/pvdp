@@ -78,6 +78,19 @@ def _build_display(tool_name: str, text: str) -> Dict[str, Any]:
     data = payload.get("data")
     if isinstance(data, dict) and isinstance(data.get("identity"), dict):
         common["identity"] = data["identity"]
+    if tool_name == "get_molecular_phylogeny":
+        result = data if isinstance(data, dict) else payload
+        trees, family = result.get("trees"), result.get("family")
+        if isinstance(trees, list) and isinstance(family, str) and 0 < len(family) <= 120:
+            # Pass stable identifiers only, not URLs or coordinate/tree payloads.
+            rows = []
+            for tree in trees[:50]:
+                tid = tree.get("id") if isinstance(tree, dict) else None
+                if isinstance(tid, str) and 0 < len(tid) <= 120:
+                    rows.append({"family": family, "id": tid})
+            return {"type": "table", "dataset": "phylo.molecular", "columns": ["family", "id"],
+                    "rows": rows, "total": len(trees), "returned": len(rows),
+                    "preview_limited": len(rows) != len(trees), **common}
     if tool_name in ("pvdp_dictionary", "pvdp_output_guide", "pvdp_dashboard") and isinstance(data, dict):
         hints = data.get("meta") or {}
         common["reference"] = {k: hints[k] for k in ("chart", "record_count", "group_sum", "generated_at",
@@ -102,6 +115,29 @@ def _build_display(tool_name: str, text: str) -> Dict[str, Any]:
                 "message": str(local_req.get("message") or data.get("message") or ""),
                 **common,
             }
+        if tool_name == "site_visual_dashboard" and isinstance(data.get("dashboard"), dict):
+            dash = dict(data.get("dashboard") or {})
+            card = {
+                "type": "dashboard",
+                "tool": "site_visual_dashboard",
+                "dataset": "site.visual_dashboard",
+                "source": "PVDP visual layer (website components + /api/v1 datasets)",
+                "summary": _short_value(data.get("summary"), 320),
+                **dash,
+                **common,
+            }
+            return card
+        if data.get("type") == "site_view":
+            return {
+                "type": "site_view",
+                "tool": tool_name,
+                "view": str(data.get("view") or ""),
+                "title": _short_value(data.get("title"), 160),
+                "url": _short_value(data.get("url"), 400),
+                "query": data.get("query") if isinstance(data.get("query"), dict) else {},
+                "note": _short_value(data.get("note"), 240),
+                **common,
+            }
         meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
         rows = data.get("data") if isinstance(data.get("data"), list) else None
         if rows is not None:
@@ -111,7 +147,9 @@ def _build_display(tool_name: str, text: str) -> Dict[str, Any]:
             clipped = False
             used = 0
             literature = tool_name.startswith(("pubmed_", "openalex_", "arxiv_", "crossref_", "europepmc_", "ols_"))
-            limit = 700 if literature or tool_name in ('pvdp_output_guide','pvdp_visual_evidence') or meta.get('dataset') in ('gallery.photos','symptoms.table','literature.papers','literature.curated') else 120
+            limit = 700 if literature or tool_name in ('pvdp_output_guide','pvdp_visual_evidence') or meta.get('dataset') in ('gallery.photos','symptoms.table','literature.papers','literature.curated','records','diseases','primers.catalog') else 120
+            if meta.get('dataset') == 'hosts.range':
+                limit = 5000
             common['page'] = meta.get('page')
             common['pages'] = meta.get('pages')
             if meta.get('matched_label'):
@@ -123,7 +161,13 @@ def _build_display(tool_name: str, text: str) -> Dict[str, Any]:
                 priority = {'gallery.photos': ('thumb','full','caption','page','photographer','source','photo_id','virus','hosts','symptoms_std','code'),
                             'symptoms.table': ('virus','source','entry','evidence_grade','verify_status','host_cn','host_latin','symptoms_std','parts_std'),
                             'literature.papers': ('title','journal','year','pmid','doi','first_author','abstract'),
-                            'literature.curated': ('title','journal','year','pmid','doi','abstract','first_author')}.get(meta.get('dataset'),())
+                            'literature.curated': ('title','journal','year','pmid','doi','abstract','first_author'),
+                            'hosts.range': ('Species','Family','Num_Hosts','Host_List','virus_id'),
+                            'vectors.triplets': ('Virus Name','Vector','Virus Host','Virus Transmission Mode','Virus Family','Virus Genus','Vector Family'),
+                            'primers.catalog': ('Pair_ID','Type','Segment','Species','Family','Genus','Fwd_Seq','Rev_Seq','Probe_Seq','Num_Seqs'),
+                            'records': ('record_id','method_label','method_category','action_text','evidence_class','reference','url','eppo_code'),
+                            'diseases': ('disease_id','name','confidence','viruses','viruses_supported','viruses_candidate','n_plant','n_nonplant'),
+                            'reference.refseqs': ('Accession','Species_ICTV','Species_NCBI','Segment','Length','Category','Sequence_Type','Molecule_type','virus_id')}.get(meta.get('dataset'),())
                 for key in [k for k in priority if k in row]+list(row):
                     if key in cols:
                         continue
@@ -141,12 +185,19 @@ def _build_display(tool_name: str, text: str) -> Dict[str, Any]:
             if total is None:
                 total = meta.get("total_groups")
             notes = list(meta.get("notes") or payload.get("notes") or [])[:3]
+            contract = {k: meta.get(k) for k in (
+                "dataset_id", "data_scope", "available_scopes", "supports_scope", "default_scope",
+                "scope_description", "scope_version", "filters", "applied_filters",
+                "ignored_filters", "match_rule", "selection", "unit", "total_matched",
+                "returned_rows", "dataset_version", "collection_fingerprint", "result_fingerprint",
+                "query_contract", "truncated", "query_recipe", "result", "result_id") if k in meta}
             return {"type": "table", "dataset": meta.get("dataset") or tool_name,
                     "total": total, "returned": meta.get("returned", len(rows)),
                     "columns": cols, "rows": preview, "notes": notes,
                     "source": str((prov or {}).get("source") or "")[:100] if isinstance(prov, dict) else "",
                     "retrieved_at": prov.get("retrieved_at") if isinstance(prov, dict) else None,
                     "preview_limited": clipped or len(preview) < len(rows) or bool((payload.get("limits") or {}).get("truncated")),
+                    "contract": contract,
                     **common}
         if tool_name == "get_structures" and isinstance(data.get("summary"), dict):
             return {"type": "structure_summary",
@@ -174,10 +225,98 @@ def _build_display(tool_name: str, text: str) -> Dict[str, Any]:
                 if n is not None:
                     counts[str(key)] = n
             cov = data.get("coverage") if isinstance(data.get("coverage"), dict) else {}
+            highlights: Dict[str, Any] = {}
+            try:
+                assoc = sections.get("associations") if isinstance(sections.get("associations"), dict) else {}
+                top_hosts = []
+                for row in (assoc.get("top_hosts") or [])[:10]:
+                    if not isinstance(row, dict) or not row.get("host"):
+                        continue
+                    try:
+                        host_count = int(row.get("count") or 0)
+                    except (TypeError, ValueError):
+                        host_count = 0
+                    top_hosts.append({"host": str(row.get("host"))[:90], "count": host_count})
+                if top_hosts:
+                    highlights["top_hosts"] = top_hosts
+                hosts_sec = sections.get("hosts") if isinstance(sections.get("hosts"), dict) else {}
+                if hosts_sec:
+                    quality = hosts_sec.get("quality") if isinstance(hosts_sec.get("quality"), dict) else {}
+                    def _num(value):
+                        try:
+                            return int(value)
+                        except (TypeError, ValueError):
+                            return None
+                    highlights["hosts"] = {
+                        "num_hosts": _num(hosts_sec.get("num_hosts")),
+                        "entries": _num(hosts_sec.get("host_list_entry_count")),
+                        "lit_edges": _num(hosts_sec.get("lit_edge_count")),
+                        "taxids": _num(quality.get("taxonomy_resolved_taxids")),
+                        "species_taxids": _num(quality.get("taxonomy_resolved_species_taxids")),
+                        "unresolved": len(quality.get("unresolved_labels") or []),
+                        "higher_level": len(quality.get("higher_level_labels") or []),
+                        "origin": str(hosts_sec.get("origin") or "")[:60],
+                    }
+                vectors_sec = sections.get("vectors") if isinstance(sections.get("vectors"), dict) else {}
+                vectors = []
+                for sample in (vectors_sec.get("samples") or [])[:6]:
+                    if isinstance(sample, dict) and sample.get("vector"):
+                        vectors.append({"vector": str(sample.get("vector"))[:80],
+                                        "host": str(sample.get("host") or "")[:80],
+                                        "mode": str(sample.get("mode") or "")[:120]})
+                if vectors:
+                    highlights["vectors"] = vectors
+                primers_sec = sections.get("primers") if isinstance(sections.get("primers"), dict) else {}
+                if isinstance(primers_sec.get("link"), str) and primers_sec.get("link"):
+                    highlights["primers_link"] = primers_sec["link"][:200]
+                know_sec = sections.get("knowledge") if isinstance(sections.get("knowledge"), dict) else {}
+                if isinstance(know_sec.get("link"), str) and know_sec.get("link"):
+                    highlights["knowledge_link"] = know_sec["link"][:200]
+            except Exception:
+                highlights = {}
+            guide = data.get("page_guide")
+            if isinstance(guide, dict) and guide.get("slug"):
+                common["page_guide"] = {key: guide.get(key) for key in
+                                        ("slug", "language", "data_version", "db_counts")}
             return {"type": "profile",
                     "name": str(data.get("canonical") or data.get("ictv_species") or tool_name),
                     "sections": counts,
                     "coverage": {str(k): _short_value(v, 60) for k, v in list(cov.items())[:10]},
+                    "highlights": highlights,
+                    **common}
+        if tool_name == "literature_fulltext" and isinstance(data.get("items"), list):
+            lit_items = []
+            for row in data.get("items")[:8]:
+                if not isinstance(row, dict):
+                    continue
+                lit_items.append({
+                    "title": _short_value(row.get("title"), 300),
+                    "first_author": _short_value(row.get("first_author"), 120),
+                    "year": _short_value(row.get("year"), 12),
+                    "journal": _short_value(row.get("journal"), 160),
+                    "doi": _short_value(row.get("doi"), 120),
+                    "pmid": _short_value(row.get("pmid"), 30),
+                    "url": _short_value(row.get("url"), 200),
+                    "virus_name": _short_value(row.get("virus_name"), 240),
+                    "host_plant": _short_value(row.get("host_plant"), 160),
+                    "vector": _short_value(row.get("vector"), 160),
+                    "evidence_level": _short_value(row.get("evidence_level"), 60),
+                    "excerpt": _short_value(row.get("excerpt"), 700),
+                    "section": _short_value(row.get("section"), 40),
+                })
+            notes = []
+            if data.get("note"):
+                notes.append(str(data.get("note"))[:240])
+            return {"type": "literature",
+                    "dataset": "literature.curated",
+                    "query": _short_value(data.get("query") or data.get("pmid") or data.get("doi"), 200),
+                    "total": data.get("total"),
+                    "returned": len(lit_items),
+                    "items": lit_items,
+                    "link": _short_value(data.get("link"), 240),
+                    "notes": notes,
+                    "source": str((prov or {}).get("source") or "PVDP curated literature")[:100]
+                              if isinstance(prov, dict) else "PVDP curated literature",
                     **common}
         if tool_name == "build_ncbi_submission" and (data.get("package_id") or data.get("batch_id")):
             return {"type": "submission",
