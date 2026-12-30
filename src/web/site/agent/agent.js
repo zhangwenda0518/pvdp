@@ -41,6 +41,19 @@
     convMatches: {},
     searchSeq: 0,
     liveTools: [],
+    composerSuggestions: [],
+    streamTimeline: [],
+    visualSelection: null,
+    visualWorkspace: null,
+    visualMetrics: {commands: 0, selections: 0, control_changes: 0, frames_loaded: 0, frame_errors: 0, actions_verified: 0},
+    visualReceipts: [],
+    dashboardSeq: 0,
+    viewingShared: false,
+    restoringState: false,
+    stateSaveTimer: null,
+    streamStartedAt: 0,
+    streamTimer: null,
+    liveThinkingItem: null,
     theme: null,
     inspectorTab: null,
     models: [],
@@ -60,6 +73,7 @@
     workspaceScope: '',
     identityLocked: false,
     deepMode: false,
+    analysisMode: 'auto',
     planMode: false,
     planApproved: false,
     activeCitations: [],
@@ -153,6 +167,55 @@
     try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
     try { input.focus(); } catch (err) {}
   }
+  function normalizeSuggestions(items) {
+    var out = [];
+    (Array.isArray(items) ? items : []).forEach(function (item) {
+      if (!item || typeof item !== 'object') return;
+      var query = String(item.query || '').trim();
+      if (!query) return;
+      out.push({
+        id: String(item.id || ''),
+        label: String(item.label || query),
+        label_zh: String(item.label_zh || item.label || query),
+        query: query
+      });
+    });
+    return out.slice(0, 4);
+  }
+  function suggestionChip(item) {
+    var button = el('button', 'ag-suggestion-chip');
+    button.type = 'button';
+    button.textContent = uiText(item.label, item.label_zh);
+    button.title = item.query;
+    button.setAttribute('aria-label', uiText('Use suggestion: ', '使用建议：') + button.textContent);
+    button.onclick = function () { fillComposerPrompt(item.query); };
+    return button;
+  }
+  function renderSuggestedQueries(box, items) {
+    var list = normalizeSuggestions(items);
+    if (!list.length) return;
+    var wrap = el('div', 'ag-answer-suggestions');
+    wrap.appendChild(uiLabel('span', 'ag-suggestions-label', 'Next steps', '下一步'));
+    list.forEach(function (item) { wrap.appendChild(suggestionChip(item)); });
+    box.appendChild(wrap);
+  }
+  function syncComposerSuggestions() {
+    var host = $('composer-suggestions');
+    if (!host) return;
+    var input = $('composer');
+    var hasText = !!(input && String(input.value || '').trim());
+    host.hidden = !state.composerSuggestions.length || state.busy || hasText;
+  }
+  function renderComposerSuggestions(items) {
+    state.composerSuggestions = normalizeSuggestions(items);
+    var host = $('composer-suggestions');
+    if (!host) return;
+    host.replaceChildren();
+    if (!state.composerSuggestions.length) { host.hidden = true; return; }
+    host.appendChild(uiLabel('span', 'ag-suggestions-label', 'Follow-up ideas', '继续提问'));
+    state.composerSuggestions.forEach(function (item) { host.appendChild(suggestionChip(item)); });
+    syncComposerSuggestions();
+  }
 
   function privateRequestHeaders(extra) {
     var headers = Object.assign({}, extra || {});
@@ -170,6 +233,7 @@
   function lockWorkspace(message) {
     if (state.identityLocked) return;
     state.identityLocked = true;
+    if (visualDesk) visualDesk.close();
     state.streamGeneration += 1;
     try { if (state.abort) state.abort.abort(); } catch (e) {}
     state.providers = [];
@@ -1620,7 +1684,7 @@
     if (window.PVDBLocalWorkbench) return Promise.resolve(window.PVDBLocalWorkbench);
     return new Promise(function (resolve, reject) {
       var s = document.createElement('script');
-      s.src = '/lib/local-workbench.js?v=20261218f';
+      s.src = '/lib/local-workbench.js?v=db51bd52e0fe';
       s.onload = function () {
         if (window.PVDBLocalWorkbench) resolve(window.PVDBLocalWorkbench);
         else reject(new Error('local workbench failed to load'));
@@ -1629,9 +1693,244 @@
       document.head.appendChild(s);
     });
   }
+  var LOCAL_JOB_MAP_KEY = 'pvdb_agent_local_jobs_v1';
+  var LOCAL_RESULT_KEY = 'pvdb_agent_local_results_v1';
+  var localToolWatch = { seen: {}, timer: null };
+
+  function readJsonLS(key, fallback) {
+    try {
+      var raw = window.localStorage ? window.localStorage.getItem(key) : null;
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (e) { return fallback; }
+  }
+  function writeJsonLS(key, value) {
+    try { if (window.localStorage) window.localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
+  }
+  function rememberLocalJob(jobId, it) {
+    if (!jobId) return;
+    var map = readJsonLS(LOCAL_JOB_MAP_KEY, {});
+    map[jobId] = {
+      conversation_id: state.conversationId || null,
+      project_id: state.projectId || null,
+      tool: it.tool,
+      tool_name: it.tool_name || it.tool,
+      title: it.title || it.tool_name || it.tool,
+      created_at: new Date().toISOString()
+    };
+    writeJsonLS(LOCAL_JOB_MAP_KEY, map);
+    startLocalToolPolling();
+  }
+  function startLocalToolPolling() {
+    if (localToolWatch.timer) return;
+    localToolWatch.timer = setInterval(function () {
+      if (!hasPendingLocalJobs()) {
+        clearInterval(localToolWatch.timer);
+        localToolWatch.timer = null;
+        return;
+      }
+      ensureLocalWorkbench().then(function (wb) {
+        reconcileLocalToolTasks(wb);
+        if (wb && typeof wb.lastBridgeResult === 'function') {
+          var res = wb.lastBridgeResult();
+          if (res) handleLocalBridgeResult(res);
+        }
+      }).catch(function () {});
+    }, 1500);
+  }
+  function localJobMapping(jobId) {
+    var map = readJsonLS(LOCAL_JOB_MAP_KEY, {});
+    return map[jobId] || null;
+  }
+  function hasPendingLocalJobs() {
+    var map = readJsonLS(LOCAL_JOB_MAP_KEY, {});
+    if (!map) return false;
+    var ids = Object.keys(map);
+    if (!ids.length) return false;
+    var now = Date.now();
+    var changed = false;
+    ids.forEach(function (id) {
+      var t = Date.parse((map[id] && map[id].created_at) || '');
+      if (isFinite(t) && now - t > 24 * 60 * 60 * 1000) {
+        delete map[id];
+        changed = true;
+      }
+    });
+    if (changed) writeJsonLS(LOCAL_JOB_MAP_KEY, map);
+    return Object.keys(map).length > 0;
+  }
+  function forgetLocalJob(jobId) {
+    var map = readJsonLS(LOCAL_JOB_MAP_KEY, {});
+    if (map && map[jobId]) {
+      delete map[jobId];
+      writeJsonLS(LOCAL_JOB_MAP_KEY, map);
+    }
+  }
+  function localResultText(rec) {
+    var name = rec.tool_name || rec.tool || 'local tool';
+    var count = Array.isArray(rec.outputs) ? rec.outputs.length : 0;
+    var lines = [];
+    if (rec.status === 'completed') {
+      lines.push('**' + name + '** completed in your browser (' + count + ' output file' + (count === 1 ? '' : 's') + ').');
+    } else {
+      lines.push('**' + name + '** failed in your browser' + (rec.error ? ': ' + rec.error : '.'));
+    }
+    var s = rec.summary && typeof rec.summary === 'object' ? rec.summary : null;
+    if (s) {
+      var bits = [];
+      var cls = s.classification && typeof s.classification === 'object' ? s.classification : null;
+      if (cls && cls.viral != null) bits.push('viral reads: ' + cls.viral + (cls.lines != null ? '/' + cls.lines : ''));
+      if (s.assembler) bits.push('assembler: ' + s.assembler);
+      var asm = s.assembly && typeof s.assembly === 'object' ? s.assembly : null;
+      if (asm) {
+        if (asm.contigs != null) bits.push('contigs: ' + asm.contigs);
+        if (asm.total_bp != null) bits.push('total bp: ' + asm.total_bp);
+        if (asm.n50 != null) bits.push('N50: ' + asm.n50);
+        if (asm.longest != null) bits.push('longest: ' + asm.longest);
+      }
+      if (bits.length) lines.push(bits.join(' · '));
+    }
+    if (count) lines.push('Files in browser workspace: ' + rec.outputs.map(function (o) { return o && (o.name || o.path) || '?'; }).join(', '));
+    lines.push('_Local-only run: sequences and outputs stay in this browser; nothing was uploaded._');
+    return lines.join('\n\n');
+  }
+  function localResultPrompt(it) {
+    var name = it.tool_name || it.tool || 'local tool';
+    var lines = [
+      'The browser-local run below just finished. Please interpret this result and suggest concrete next steps. ' +
+      'The output files remain in my browser workspace (nothing was uploaded); do not claim you inspected raw sequences.'
+    ];
+    lines.push('Tool: ' + name + ' (' + (it.tool || '') + ')');
+    lines.push('Status: ' + (it.status || ''));
+    if (it.task_id) lines.push('Job: ' + it.task_id);
+    var s = it.summary && typeof it.summary === 'object' ? it.summary : null;
+    if (s) {
+      var parts = [];
+      var cls = s.classification && typeof s.classification === 'object' ? s.classification : null;
+      if (cls && cls.viral != null) parts.push('viral reads ' + cls.viral + (cls.lines != null ? '/' + cls.lines : ''));
+      if (cls && cls.classified != null) parts.push('classified ' + cls.classified);
+      if (s.assembler) parts.push('assembler ' + s.assembler);
+      var asm = s.assembly && typeof s.assembly === 'object' ? s.assembly : null;
+      if (asm) {
+        if (asm.contigs != null) parts.push('contigs ' + asm.contigs);
+        if (asm.total_bp != null) parts.push('total bp ' + asm.total_bp);
+        if (asm.n50 != null) parts.push('N50 ' + asm.n50);
+        if (asm.longest != null) parts.push('longest ' + asm.longest);
+      }
+      if (parts.length) lines.push('Metrics: ' + parts.join('; '));
+    }
+    var outs = Array.isArray(it.outputs) ? it.outputs : [];
+    if (outs.length) {
+      lines.push('Output files (browser OPFS workspace): ' + outs.map(function (o) {
+        return (o && o.name || '?') + (o && o.size != null ? ' (' + o.size + ' B)' : '');
+      }).join(', '));
+    }
+    if (it.error) lines.push('Error: ' + String(it.error));
+    return lines.join('\n');
+  }
+  function appendLocalResultCard(rec) {
+    if (!rec || !document.getElementById('messages')) return null;
+    if (rec.task_id) {
+      var existing = document.querySelector('#messages [data-local-task="' + String(rec.task_id).replace(/["\\]/g, '') + '"]');
+      if (existing) return existing;
+    }
+    var node = appendMessage('assistant', localResultText(rec), {
+      local_tool_result: true,
+      presentation: [{
+        type: 'local_tool_result', tool: rec.tool, tool_name: rec.tool_name,
+        status: rec.status, task_id: rec.task_id, outputs: rec.outputs || [],
+        error: rec.error || null, summary: rec.summary || null, at: rec.at || ''
+      }],
+      model: null
+    });
+    if (node && rec.task_id) node.dataset.localTask = String(rec.task_id);
+    return node;
+  }
+  function renderLocalResultsForConversation(id) {
+    if (!id) return;
+    var store = readJsonLS(LOCAL_RESULT_KEY, {});
+    var list = Array.isArray(store[id]) ? store[id] : [];
+    list.forEach(function (rec) { appendLocalResultCard(rec); });
+  }
+  async function enrichLocalResultSummary(rec) {
+    if ((rec.tool !== 'virus_assembly' && rec.tool !== 'virus_extract') || !Array.isArray(rec.outputs)) return null;
+    if (!rec.outputs.some(function (o) { return o && o.name === 'summary.json'; })) return null;
+    try {
+      var wb = await ensureLocalWorkbench();
+      await wb.init();
+      var text = await wb.readText('outputs', 'summary.json');
+      var doc = JSON.parse(text);
+      return doc && typeof doc === 'object' ? doc : null;
+    } catch (e) { return null; }
+  }
+  async function handleLocalBridgeResult(res) {
+    if (!res || !res.task_id) return;
+    var key = String(res.task_id);
+    if (localToolWatch.seen[key]) return;
+    var mapping = localJobMapping(res.task_id);
+    if (!mapping) return;
+    localToolWatch.seen[key] = true;
+    var rec = {
+      task_id: String(res.task_id),
+      tool: String(res.tool || mapping.tool || ''),
+      tool_name: String(mapping.tool_name || res.tool || ''),
+      status: String(res.status || 'completed'),
+      error: res.error || null,
+      outputs: Array.isArray(res.outputs) ? res.outputs : [],
+      at: res.at || new Date().toISOString(),
+      conversation_id: mapping.conversation_id || null,
+      summary: null
+    };
+    rec.summary = await enrichLocalResultSummary(rec);
+    var store = readJsonLS(LOCAL_RESULT_KEY, {});
+    var convKey = rec.conversation_id || 'draft';
+    var list = Array.isArray(store[convKey]) ? store[convKey] : [];
+    if (!list.some(function (x) { return x && x.task_id === rec.task_id; })) {
+      list.push(rec);
+      if (list.length > 30) list = list.slice(-30);
+      store[convKey] = list;
+      writeJsonLS(LOCAL_RESULT_KEY, store);
+    }
+    forgetLocalJob(rec.task_id);
+    if (!rec.conversation_id || rec.conversation_id === state.conversationId) appendLocalResultCard(rec);
+  }
+  function reconcileLocalToolTasks(wb) {
+    if (!wb || typeof wb.listTasks !== 'function') return;
+    var map = readJsonLS(LOCAL_JOB_MAP_KEY, {});
+    if (!map || !Object.keys(map).length) return;
+    var tasks = wb.listTasks() || [];
+    tasks.forEach(function (t) {
+      if (!t || !t.id || !map[t.id]) return;
+      var status = String(t.status || '');
+      if (status !== 'completed' && status !== 'failed' && status !== 'cancelled') return;
+      handleLocalBridgeResult({
+        task_id: t.id, tool: t.tool || map[t.id].tool, status: status,
+        outputs: Array.isArray(t.outputs) ? t.outputs : [],
+        error: t.error || null,
+        at: t.finished_at || t.updated_at || new Date().toISOString()
+      });
+    });
+  }
+  function wireLocalToolResults() {
+    try {
+      window.addEventListener('storage', function (ev) {
+        if (!ev || ev.key !== 'pvdb_local_bridge_result_v1') return;
+        try {
+          var res = JSON.parse(ev.newValue || 'null');
+          if (res) handleLocalBridgeResult(res);
+        } catch (e) {}
+      });
+    } catch (e) {}
+    ensureLocalWorkbench().then(function (wb) {
+      try { if (wb && typeof wb.on === 'function') wb.on('bridge-result', function (res) { handleLocalBridgeResult(res); }); } catch (e) {}
+      return wb && typeof wb.init === 'function' ? wb.init().then(function () { reconcileLocalToolTasks(wb); }) : null;
+    }).catch(function () {});
+    if (hasPendingLocalJobs()) startLocalToolPolling();
+  }
   function queueLocalTool(it, btn) {
     if (!it || !it.tool) return;
     if (btn) { btn.disabled = true; btn.textContent = 'Queueing…'; }
+    var popup = null;
+    try { if (typeof window.open === 'function') popup = window.open('about:blank', '_blank'); } catch (e) { popup = null; }
     ensureLocalWorkbench().then(function (wb) {
       return wb.init().then(function () {
         var job = wb.queueLocalJob(it.tool, {
@@ -1639,20 +1938,28 @@
           inputs: it.inputs || [],
           params: it.params || {}
         });
-        return wb.jobUrl(job.id);
+        rememberLocalJob(job.id, it);
+        return { wb: wb, job: job };
       });
-    }).then(function (url) {
+    }).then(function (pack) {
+      var url = pack.wb.jobUrl(pack.job.id);
       var link = document.createElement('a');
       link.className = 'ag-btn ag-btn-primary';
       link.href = url; link.target = '_blank'; link.rel = 'noopener';
       link.textContent = 'Open browser workspace';
       if (btn && btn.parentNode) btn.parentNode.appendChild(link);
-      if (btn) { btn.disabled = false; btn.textContent = 'Queued'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Queued · running…'; }
       try {
-        var w = window.open(url, '_blank');
-        if (w) { try { w.opener = null; } catch (e) {} }
+        if (popup && !popup.closed) {
+          popup.location.href = url;
+          try { popup.opener = null; } catch (e) {}
+        } else if (typeof window.open === 'function') {
+          var w = window.open(url, '_blank');
+          if (w) { try { w.opener = null; } catch (e) {} }
+        }
       } catch (e) {}
     }).catch(function (err) {
+      try { if (popup && !popup.closed) popup.close(); } catch (e) {}
       if (btn) { btn.disabled = false; btn.textContent = 'Run in browser workbench'; }
       toast(uiText('Local tool queue failed: ', '本地工具队列出错：') + (err && err.message ? err.message : err), true);
     });
@@ -1779,6 +2086,7 @@
     var t=uiText, group=el('div','ag-work-view');
     var names=columns.map(function(c){return labels && labels[c]?t(labels[c][0],labels[c][1]):c;});
     var source=[it.dataset||it.tool,it.source,it.snapshot,it.retrieved_at].filter(Boolean).join(' · ');
+    var contract=(it.contract && typeof it.contract==='object')?it.contract:{};
     var data=rows.map(function(r){return columns.map(function(c){
       var v=Object.prototype.hasOwnProperty.call(r,c)?r[c]:null;
       return typeof v==='number' && Number.isFinite(v)?v:workCell(v);
@@ -1787,6 +2095,36 @@
       (it.returned!=null && Number(it.returned)!==rows.length) || columns.length!==(it.columns||[]).length;
     var base=source+' · '+t('Loaded ','载入 ')+data.length+
       (it.total!=null?' / '+it.total:'')+(subset?t(' · Preview only; fields or rows may be incomplete',' · 仅预览，字段或记录可能不完整'):t(' · Returned records',' · 返回记录'));
+    if(contract.result_id)base+=' · result '+contract.result_id;
+    if(contract.result_fingerprint)base+=' · fp '+String(contract.result_fingerprint).slice(0,12);
+    function resultObject(){
+      if(contract.result && typeof contract.result==='object')return contract.result;
+      var recipe=contract.query_recipe && typeof contract.query_recipe==='object'?contract.query_recipe:{
+        schema_version:'pvdp-query-recipe/1',
+        dataset_id:contract.dataset_id || it.dataset || '',
+        data_scope:contract.data_scope || '',
+        filters:contract.applied_filters || contract.filters || {},
+        match_rule:contract.match_rule || '',
+        selection:contract.selection || 'page',
+        selected_keys:[],
+        fields:columns.slice(),
+        sort:null,
+        dataset_version:contract.dataset_version || it.snapshot || '',
+        collection_fingerprint:contract.collection_fingerprint || ''
+      };
+      return {
+        schema_version:'pvdp-result-object/1',
+        result_id:contract.result_id || '',
+        query_recipe:recipe,
+        dataset_version:contract.dataset_version || it.snapshot || '',
+        collection_fingerprint:contract.collection_fingerprint || '',
+        result_fingerprint:contract.result_fingerprint || '',
+        total_matched:it.total!=null?Number(it.total):rows.length,
+        returned_rows:rows.length,
+        truncated:!!subset,
+        provenance:{source:it.source || it.tool || '',dataset_id:recipe.dataset_id,data_scope:recipe.data_scope,retrieved_at:it.retrieved_at || ''}
+      };
+    }
     var info=el('div','ag-card-meta',base);
     var audit=el('div','ag-card-meta');
     function auditRows(selected){
@@ -1894,6 +2232,9 @@
         uploadAgentFiles([new File([text],'PVDP-view-'+Date.now()+'.tsv',{type:'text/tab-separated-values'})]);
       }));
     toolbar.append(saveArtifact('tsv',function(){return new Blob([workTSV(matrix())],{type:'text/tab-separated-values'});},scope,it.originConversation));
+    if(contract.result_id || contract.result_fingerprint || contract.query_recipe){
+      toolbar.append(saveArtifact('json',function(){return new Blob([JSON.stringify(resultObject(),null,2)],{type:'application/json'});},scope,it.originConversation));
+    }
     group.append(info,toolbar,audit,scroll,nav);paint();
     group._workTitle=source;
     return group;
@@ -2014,7 +2355,7 @@
     var routes={'/viruspage/':'Virus profile','/analyze/':'Analysis workbench','/taxablast/':'TaxaBLAST',
       '/identify/':'Virus Identify','/orfann/':'ORF annotation','/primers/':'Primers','/tools/evolution/':'Evolution',
       '/tools/phylo/':'Phylo','/tools/sdt/':'SDT','/tools/wasm-consensus/':'Consensus','/tools/walrus/':'Walrus',
-      '/eve/':'EVE','/evidence/':'Evidence','/features/':'Features','/phylo/':'Phylogeny','/hosts/':'Hosts','/literature/':'Literature','/taxonomy/':'Taxonomy','/stats/':'Statistics',
+      '/eve/':'EVE','/evidence/':'Evidence','/features/':'Features','/phylo/':'Phylogeny','/hosts/':'Hosts','/literature/':'Literature','/stats/':'Statistics',
       '/statistics/':'Statistics','/statistics/coverage/':'Coverage','/taxa/':'Virus taxonomy',
       '/explore/':'Virus Explorer','/knowledge/':'Knowledge RAG','/diseases/':'Diseases & Symptoms',
       '/photos/':'Symptom Photos','/relations/':'Relations','/alerts/':'Events','/regulatory/':'Quarantine status',
@@ -2388,6 +2729,10 @@
         var response=await api(base),docs=response.files;
         if(!dlg.open||n!==ticket||pid!==state.projectId)return;
         list.replaceChildren();
+        var rc=response.review_counts||{};
+        if((rc.changed||0)+(rc.unavailable||0)>0){
+          list.append(el('p','ag-card-meta',t('Query records needing recomputation: ','需要复核/重算的查询记录：')+(rc.changed||0)+t(' · check unavailable: ',' · 暂时无法核对：')+(rc.unavailable||0)));
+        }
         if(!docs.length)list.textContent=t('Sync a saved local copy first.','请从本机成果中选择「同步到账号」。');
         var decorate=fileActions(dlg,base,docs,response.usage,list,refresh);
         docs.forEach(function(doc){
@@ -2417,6 +2762,16 @@
             }catch(e){toast(t('Cannot load file','文件读取失败'),true);}
           }));}
           action(t('Download','下载'),function(blob){downloadBlob(blob,doc.name);});
+          if(doc.ext==='json'){
+            bar.append(workButton(t('Recheck source version','复核来源版本'),async function(){
+              try{
+                var res=await api(url+'/recheck',{method:'POST',body:{}});
+                if(res.status==='current')toast(t('Source version is current · total matches','来源仍为当前版本，匹配数一致'));
+                else toast(t('Saved result is stale: ','保存结果需要复算：')+Object.keys(res.differences||{}).join(', '),true);
+                refresh();
+              }catch(e){toast(e.message||t('Recheck failed','复核失败'),true);}
+            }));
+          }
           action(t('Preview','预览'),function(blob){
             var view=workDialog(title);view.append(el('p','ag-card-meta',ref));
             if(doc.ext==='png'){
@@ -3574,6 +3929,62 @@
  "walrus/report.html": [
   "模型静态报告",
   "核对报告版本、表注与引用，缺失脚本图层须另查原件。"
+ ],
+ "virus_extract/viral_R1.fa": [
+  "提取的病毒 reads（R1）",
+  "Kun-peng 分类为病毒（taxid 10239 子树）后提取的双端 R1 FASTA。"
+ ],
+ "virus_extract/viral_R2.fa": [
+  "提取的病毒 reads（R2）",
+  "与 viral_R1.fa 按记录顺序配对的双端 R2 FASTA。"
+ ],
+ "virus_extract/viral.fa": [
+  "提取的病毒 reads（单端）",
+  "单端输入时提取的病毒 reads FASTA。"
+ ],
+ "virus_assembly/assembly.fasta": [
+  "病毒组装 contigs",
+  "MEGAHIT/MEGAHIT-fast/SPAdes WASM 组装得到的病毒 contigs；建议继续做鉴定/共识/注释验证。"
+ ],
+ "virus_assembly/assembly_graph.gfa": [
+  "组装图（GFA）",
+  "SPAdes 输出的组装图，可复核 contig 连接关系。"
+ ],
+ "virus_extract/qc.json": [
+  "读段预处理统计",
+  "浏览器 read-prep 的去接头、质量修剪、过滤与去重统计。"
+ ],
+ "virus_extract/taxid_counts.tsv": [
+  "病毒 taxid 计数",
+  "提取出的病毒 reads 按 taxid 汇总的计数。"
+ ],
+ "virus_extract/classification_report.tsv": [
+  "提取统计报告",
+  "逐行汇总输入、QC、抽样与分类指标及病毒 taxa 排名表。"
+ ],
+ "virus_extract/summary.json": [
+  "提取运行摘要",
+  "结构化运行摘要（输入、预处理、分类统计）。"
+ ],
+ "virus_extract/run_summary.tsv": [
+  "提取摘要表",
+  "键值式运行摘要表。"
+ ],
+ "virus_extract/log.txt": [
+  "提取运行日志",
+  "运行日志（含提取消息），用于排查失败与参数问题。"
+ ],
+ "virus_assembly/summary.json": [
+  "运行摘要",
+  "记录输入病毒 reads、组装器、预设参数与组装统计。"
+ ],
+ "virus_assembly/run_summary.tsv": [
+  "摘要表",
+  "键值式汇总，便于快速查看关键指标。"
+ ],
+ "virus_assembly/log.txt": [
+  "运行日志",
+  "组装过程日志，用于排查失败与参数问题。"
  ]
 };
 
@@ -3712,6 +4123,2448 @@
     papers:['Paper mentions','文献提及'], knowledge:['Curated knowledge','知识库'],
     pamir_hosts:['PAMiRDB hosts','PAMiRDB 宿主'], related_species:['Sibling species','近缘物种']
   };
+  function evidenceSafeUrl(url) {
+    var u = String(url || '').trim();
+    return /^https?:\/\//i.test(u) ? u : '';
+  }
+  function evidenceLink(label, href, cls) {
+    if (!href) return null;
+    var a = el('a', cls || 'ag-evidence-link', String(label || href));
+    a.href = href;
+    if (/^https?:\/\//i.test(href)) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+    return a;
+  }
+  function rowPick(row, names) {
+    if (!row || typeof row !== 'object') return '';
+    for (var i = 0; i < names.length; i++) {
+      var n = names[i];
+      if (Object.prototype.hasOwnProperty.call(row, n) && row[n] != null && String(row[n]).trim() !== '') return row[n];
+    }
+    var keys = Object.keys(row), lower = {};
+    keys.forEach(function (k) { lower[k.toLowerCase()] = k; });
+    for (var j = 0; j < names.length; j++) {
+      var k2 = lower[names[j].toLowerCase()];
+      if (k2 && row[k2] != null && String(row[k2]).trim() !== '') return row[k2];
+    }
+    return '';
+  }
+  function evidenceList(value) {
+    if (Array.isArray(value)) return value.map(function (x) { return String(x || '').trim(); }).filter(Boolean);
+    var text = String(value || '').trim();
+    if (!text || text === '[]' || text === 'None') return [];
+    try {
+      var parsed = JSON.parse(text);
+      if (Array.isArray(parsed)) return parsed.map(function (x) { return String(x || '').trim(); }).filter(Boolean);
+    } catch (e) {}
+    return text.split(/\s*[;；]\s*/).map(function (x) { return x.trim(); }).filter(Boolean);
+  }
+  function evidenceChips(container, values, hrefFn, max, cls) {
+    var list = evidenceList(values);
+    if (!list.length) return;
+    list.slice(0, max || 12).forEach(function (v) {
+      var href = hrefFn ? hrefFn(v) : '';
+      var node = href ? evidenceLink(v, href, 'ag-evidence-chip') : el('span', 'ag-evidence-chip', v);
+      if (cls && node) node.classList.add(cls);
+      if (node) container.appendChild(node);
+    });
+    if (list.length > (max || 12)) container.appendChild(el('span', 'ag-evidence-more', '+' + (list.length - (max || 12)) + ' more'));
+  }
+  function evidenceFooter(card, links) {
+    var row = el('div', 'ag-evidence-links');
+    (links || []).forEach(function (pair) {
+      var a = evidenceLink(pair[0], pair[1], 'ag-modal-link');
+      if (a) row.appendChild(a);
+    });
+    if (row.childElementCount) card.appendChild(row);
+  }
+  function modulePageLinks(it, rows) {
+    var ds = String((it && it.dataset) || '');
+    var row = (rows && rows[0]) || {};
+    var species = String(rowPick(row, ['Species', 'Species_ICTV', 'virus', 'Virus Name', 'name']) || '');
+    var virusId = String(rowPick(row, ['virus_id']) || '');
+    var links = [];
+    if (/^reference\./.test(ds)) {
+      if (species) links.push([uiText('Open reference sequences', '打开参考序列'), '/reference/?q=' + encodeURIComponent(species)]);
+    }
+    if (ds === 'primers.catalog' || it.tool === 'search_primers') {
+      links.push([uiText('Open primer catalog', '打开引物目录'), '/primers/search' + (species ? '?q=' + encodeURIComponent(species) : '')]);
+    }
+    if (ds === 'gallery.photos') {
+      links.push([uiText('Open photo browser', '打开照片浏览器'), '/photos/' + (species ? '?q=' + encodeURIComponent(species) : '')]);
+    }
+    if (ds === 'symptoms.table') {
+      links.push([uiText('Open disease & symptom browser', '打开病害与症状浏览器'), '/diseases/' + (species ? '?virus=' + encodeURIComponent(species) : '')]);
+    }
+    if (ds === 'records' || it.tool === 'get_control_measures') {
+      links.push([uiText('Open control & detection', '打开防控与检测'), '/control/']);
+    }
+    if (ds === 'diseases') links.push([uiText('Open disease browser', '打开病害浏览器'), '/diseases/']);
+    if (ds === 'vectors.triplets') linkPush(links, uiText('Open vector relations', '打开媒介关系'), '/relations/' + (species ? '?tab=triplet&q=' + encodeURIComponent(species) : '?tab=vector'));
+    if (ds === 'hosts.range') {
+      if (species) links.push([uiText('Open host relations', '打开宿主关系'), '/relations/?tab=virus&q=' + encodeURIComponent(species)]);
+      if (virusId) links.push([uiText('Open virus profile', '打开病毒档案'), '/viruspage/?q=' + encodeURIComponent(virusId)]);
+    }
+    if (/^literature\./.test(ds)) links.push([uiText('Open literature search', '打开文献检索'), '/literature/' + (species ? '?search=' + encodeURIComponent(species) : '')]);
+    return links;
+  }
+  function linkPush(arr, label, href) { if (label && href) arr.push([label, href]); }
+  function renderModuleEvidence(card, it, cols, rows) {
+    var ds = String((it && it.dataset) || '');
+    var tool = String((it && it.tool) || '');
+    if (!rows || !rows.length) return false;
+    if (ds === 'hosts.range') {
+      var box = el('div', 'ag-evidence-summary');
+      var row = rows[0] || {};
+      var species = String(rowPick(row, ['Species']) || '');
+      var hosts = evidenceList(rowPick(row, ['Host_List']));
+      var num = rowPick(row, ['Num_Hosts']);
+      var head = el('div', 'ag-evidence-head');
+      if (species) head.appendChild(el('strong', '', species));
+      if (num !== '') head.appendChild(el('span', 'ag-evidence-badge', uiText('Host_List entries: ', 'Host_List 条目：') + String(num)));
+      if (hosts.length) head.appendChild(el('span', 'ag-evidence-badge', uiText('parsed entries: ', '解析条目：') + hosts.length));
+      box.appendChild(head);
+      var chips = el('div', 'ag-evidence-chips');
+      evidenceChips(chips, hosts, function (h) { return '/relations/hosts/?q=' + encodeURIComponent(h); }, 30);
+      if (chips.childElementCount) box.appendChild(chips);
+      box.appendChild(el('div', 'ag-link-note', uiText(
+        'Host_List entries are semicolon-separated names, not deduplicated species; click a host to open its host-plant record.',
+        'Host_List 是分号分隔的名称，不是去重后的物种数；点击宿主可打开宿主植物记录。')));
+      card.appendChild(box);
+      evidenceFooter(card, modulePageLinks(it, rows));
+      return true;
+    }
+    if (ds === 'vectors.triplets') {
+      var box = el('div', 'ag-evidence-summary ag-evidence-vectors');
+      var groups = {}, order = [];
+      rows.forEach(function (r) {
+        var vec = String(rowPick(r, ['Vector']) || '—');
+        var mode = String(rowPick(r, ['Virus Transmission Mode', 'mode']) || '');
+        var host = String(rowPick(r, ['Virus Host', 'host']) || '');
+        var key = vec + '|' + mode;
+        if (!groups[key]) { groups[key] = {vector: vec, mode: mode, hosts: [], virus: String(rowPick(r, ['Virus Name']) || '')}; order.push(key); }
+        if (host) groups[key].hosts.push(host);
+      });
+      order.slice(0, 6).forEach(function (key) {
+        var g = groups[key];
+        var line = el('div', 'ag-evidence-row');
+        var title = el('div', 'ag-evidence-main');
+        title.appendChild(el('strong', '', g.vector));
+        if (g.mode) title.appendChild(el('span', 'ag-evidence-mode', ' · ' + g.mode));
+        line.appendChild(title);
+        if (g.hosts.length) {
+          var hchips = el('div', 'ag-evidence-chips');
+          evidenceChips(hchips, Array.from(new Set(g.hosts)), function (h) { return '/relations/?tab=host&q=' + encodeURIComponent(h); }, 8);
+          line.appendChild(hchips);
+        }
+        box.appendChild(line);
+      });
+      card.appendChild(box);
+      evidenceFooter(card, modulePageLinks(it, rows));
+      return true;
+    }
+    if (ds === 'primers.catalog' || tool === 'search_primers') {
+      var box = el('div', 'ag-evidence-summary');
+      var counts = {};
+      rows.forEach(function (r) { var typ = String(rowPick(r, ['Type']) || '—'); counts[typ] = (counts[typ] || 0) + 1; });
+      var head = el('div', 'ag-evidence-head');
+      head.appendChild(el('strong', '', rowPick(rows[0], ['Species']) || uiText('Primer designs', '引物设计')));
+      Object.keys(counts).forEach(function (k) { head.appendChild(el('span', 'ag-evidence-badge', k + ' ' + counts[k])); });
+      box.appendChild(head);
+      var list = el('div', 'ag-evidence-rows');
+      rows.slice(0, 8).forEach(function (r) {
+        var line = el('div', 'ag-evidence-row');
+        var main = el('div', 'ag-evidence-main');
+        main.appendChild(el('strong', '', String(rowPick(r, ['Pair_ID']) || 'Primer')));
+        var typ = String(rowPick(r, ['Type']) || '');
+        var seg = String(rowPick(r, ['Segment']) || '');
+        if (typ || seg) main.appendChild(el('span', 'ag-evidence-meta', [typ, seg && seg !== 'unknown' ? seg : ''].filter(Boolean).join(' · ')));
+        line.appendChild(main);
+        var seqs = [rowPick(r, ['Fwd_Seq']), rowPick(r, ['Rev_Seq'])].filter(Boolean);
+        if (seqs.length) line.appendChild(el('code', 'ag-evidence-seq', seqs.join(' / ')));
+        box.appendChild(line);
+      });
+      box.appendChild(el('div', 'ag-link-note', uiText('Computational primer designs from the primer catalog; not wet-lab validated.', '来自引物目录的计算设计，未经过湿实验验证。')));
+      card.appendChild(box);
+      evidenceFooter(card, modulePageLinks(it, rows));
+      return true;
+    }
+    if (/^reference\.(refseqs|sequences|complete|clusters)$/.test(ds)) {
+      var box = el('div', 'ag-evidence-summary');
+      var head = el('div', 'ag-evidence-head');
+      head.appendChild(el('strong', '', uiText('Reference sequences', '参考序列')));
+      head.appendChild(el('span', 'ag-evidence-badge', String(it.total != null ? it.total : rows.length) + uiText(' records', ' 条记录')));
+      box.appendChild(head);
+      var list = el('div', 'ag-evidence-rows');
+      rows.slice(0, 8).forEach(function (r) {
+        var acc = String(rowPick(r, ['Accession']) || '');
+        var line = el('div', 'ag-evidence-row');
+        var main = el('div', 'ag-evidence-main');
+        if (acc) { var a = evidenceLink(acc, '/full/sequences.html?q=' + encodeURIComponent(acc), 'ag-evidence-link'); if (a) main.appendChild(a); }
+        var sp = String(rowPick(r, ['Species_ICTV', 'Species_NCBI', 'Species']) || '');
+        if (sp) main.appendChild(el('span', 'ag-evidence-meta', ' · ' + sp));
+        line.appendChild(main);
+        var bits = [rowPick(r, ['Segment']), rowPick(r, ['Length']) && rowPick(r, ['Length']) + ' nt', rowPick(r, ['Category'])].filter(function (x) { return x && x !== 'None'; });
+        if (bits.length) line.appendChild(el('span', 'ag-evidence-meta', bits.join(' · ')));
+        box.appendChild(line);
+      });
+      card.appendChild(box);
+      evidenceFooter(card, modulePageLinks(it, rows));
+      return true;
+    }
+    if (ds === 'records' || tool === 'get_control_measures') {
+      var box = el('div', 'ag-evidence-summary');
+      var counts = {};
+      rows.forEach(function (r) { var m = String(rowPick(r, ['method_label', 'method_category']) || 'Other'); counts[m] = (counts[m] || 0) + 1; });
+      var head = el('div', 'ag-evidence-head');
+      head.appendChild(el('strong', '', uiText('Control & detection records', '防控与检测记录')));
+      Object.keys(counts).forEach(function (k) { head.appendChild(el('span', 'ag-evidence-badge', k + ' ' + counts[k])); });
+      box.appendChild(head);
+      var list = el('div', 'ag-evidence-rows');
+      rows.slice(0, 6).forEach(function (r) {
+        var line = el('div', 'ag-evidence-row');
+        var main = el('div', 'ag-evidence-main');
+        main.appendChild(el('strong', '', String(rowPick(r, ['method_label', 'method_category']) || 'Record')));
+        var action = String(rowPick(r, ['action_text', 'action']) || '');
+        if (action) main.appendChild(el('div', 'ag-evidence-excerpt', action));
+        line.appendChild(main);
+        var url = evidenceSafeUrl(rowPick(r, ['url']));
+        if (url) { var src = evidenceLink(uiText('Source', '来源'), url, 'ag-evidence-link'); if (src) line.appendChild(src); }
+        box.appendChild(line);
+      });
+      card.appendChild(box);
+      evidenceFooter(card, modulePageLinks(it, rows));
+      return true;
+    }
+    if (ds === 'diseases') {
+      var box = el('div', 'ag-evidence-summary');
+      var head = el('div', 'ag-evidence-head');
+      head.appendChild(el('strong', '', uiText('Disease entities', '病害实体')));
+      head.appendChild(el('span', 'ag-evidence-badge', String(it.total != null ? it.total : rows.length)));
+      box.appendChild(head);
+      var list = el('div', 'ag-evidence-rows');
+      rows.slice(0, 8).forEach(function (r) {
+        var did = String(rowPick(r, ['disease_id']) || '');
+        var name = String(rowPick(r, ['name']) || did || 'Disease');
+        var line = el('div', 'ag-evidence-row');
+        var main = el('div', 'ag-evidence-main');
+        var href = did ? '/diseases/?disease=' + encodeURIComponent(did) : '/diseases/?q=' + encodeURIComponent(name);
+        var a = evidenceLink(name, href, 'ag-evidence-link'); if (a) main.appendChild(a);
+        var conf = String(rowPick(r, ['confidence']) || '');
+        if (conf) main.appendChild(el('span', 'ag-evidence-meta', ' · ' + conf));
+        var vs = evidenceList(rowPick(r, ['viruses_supported', 'viruses_candidate', 'viruses'])).slice(0, 3).map(function (v) {
+          try { var obj = JSON.parse(v); return obj.virus || v; } catch (e) { return v; }
+        });
+        if (vs.length) main.appendChild(el('div', 'ag-evidence-meta', vs.join(' · ')));
+        line.appendChild(main);
+        box.appendChild(line);
+      });
+      card.appendChild(box);
+      evidenceFooter(card, modulePageLinks(it, rows));
+      return true;
+    }
+    return false;
+  }
+  function renderLiteratureCardBody(card, it) {
+    var items = Array.isArray(it.items) ? it.items : [];
+    var box = el('div', 'ag-lit-card');
+    items.slice(0, 8).forEach(function (p, i) {
+      var row = el('div', 'ag-lit-row');
+      var title = String(p.title || p.doi || p.pmid || ('Paper ' + (i + 1)));
+      var tlink = p.url ? evidenceLink(title, p.url, 'ag-lit-title') : (p.doi ? evidenceLink(title, 'https://doi.org/' + encodeURIComponent(p.doi), 'ag-lit-title') : el('strong', 'ag-lit-title', title));
+      row.appendChild(tlink);
+      var meta = [p.first_author, p.journal, p.year].filter(Boolean).join(' · ');
+      if (meta) row.appendChild(el('div', 'ag-lit-meta', meta));
+      if (p.excerpt) row.appendChild(el('div', 'ag-lit-excerpt', String(p.excerpt).slice(0, 420)));
+      var links = el('div', 'ag-lit-links');
+      var doi = String(p.doi || '').replace(/^https?:\/\/(dx\.)?doi\.org\//i, '');
+      if (/^10\.\d{4,9}\/\S+$/i.test(doi)) { var dl = evidenceLink('DOI: ' + doi, 'https://doi.org/' + doi, 'ag-evidence-link'); if (dl) links.appendChild(dl); }
+      if (/^\d+$/.test(String(p.pmid || ''))) { var pl = evidenceLink('PMID: ' + p.pmid, 'https://pubmed.ncbi.nlm.nih.gov/' + p.pmid + '/', 'ag-evidence-link'); if (pl) links.appendChild(pl); }
+      if (p.virus_name) links.appendChild(el('span', 'ag-evidence-meta', String(p.virus_name)));
+      if (links.childElementCount) row.appendChild(links);
+      box.appendChild(row);
+    });
+    card.appendChild(box);
+    if (it.link) evidenceFooter(card, [[uiText('Open literature search', '打开文献检索'), it.link]]);
+  }
+  // ------------------------------------------- Scientific visualization layer
+  function vizInternalUrl(url) {
+    var raw = String(url || '').trim();
+    if (!raw) return '';
+    if (/^https?:\/\//i.test(raw)) return raw;
+    return raw.charAt(0) === '/' ? raw : '/' + raw;
+  }
+  function vizFmtNumber(value) {
+    var n = Number(value);
+    if (!isFinite(n)) return String(value == null ? '' : value);
+    try { return n.toLocaleString('en-US'); } catch (e) { return String(n); }
+  }
+  function polishEmbedIframe(frame) {
+    try {
+      var doc = frame.contentDocument;
+      if (!doc || doc._pvdbEmbedStyled) return;
+      doc._pvdbEmbedStyled = true;
+      var st = doc.createElement('style');
+      st.textContent = [
+        '#pvdb-nav,.pvdb-site-footer,body>footer,footer.site-footer,.skip{display:none!important}',
+        'html,body{background:transparent!important}',
+        'body{margin:0!important;padding-top:0!important;min-width:0!important}',
+        'html.pvdb-embed #pvdb-nav,html.pvdb-embed .pvdb-site-footer{display:none!important}'
+      ].join('');
+      (doc.head || doc.documentElement).appendChild(st);
+    } catch (e) {}
+  }
+  function vizActionButton(label, title, handler, cls) {
+    var b = el('button', 'ag-viz-btn' + (cls ? ' ' + cls : ''), label);
+    b.type = 'button';
+    if (title) b.title = title;
+    b.onclick = function (ev) {
+      if (ev) ev.stopPropagation();
+      handler(ev);
+    };
+    return b;
+  }
+  function vizPanelHeader(panel, options) {
+    options = options || {};
+    var head = el('div', 'ag-vpanel-head');
+    var title = el('div', 'ag-vpanel-title');
+    title.appendChild(uiLabel('strong', '', String(panel.title_en || options.title_en || 'Panel'),
+      String(panel.title_zh || options.title_zh || panel.title_en || '面板')));
+    var src = String(panel.source || panel.dataset || '');
+    if (src) title.appendChild(el('span', 'ag-vpanel-source', src));
+    head.appendChild(title);
+    var tools = el('div', 'ag-vpanel-tools');
+    if (typeof options.buildTools === 'function') options.buildTools(tools);
+    if (panel.route) {
+      var open = el('a', 'ag-viz-btn', uiText('Open page ↗', '打开页面 ↗'));
+      open.href = safeHref(vizInternalUrl(panel.route)) || vizInternalUrl(panel.route);
+      open.target = '_blank';
+      open.rel = 'noopener noreferrer';
+      tools.appendChild(open);
+    }
+    head.appendChild(tools);
+    return head;
+  }
+  // ------------------------------------------- Unified visual workspace state
+  function vizWorkspaceKey() {
+    var scope = state.workspaceScope || 'guest';
+    return 'pvdb_visual_state_v2:' + scope + ':' + (state.conversationId || 'draft');
+  }
+  function loadVisualWorkspace() {
+    try {
+      var raw = localStorage.getItem(vizWorkspaceKey()) || '';
+      var parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === 'object' ? parsed : {panels: {}};
+    } catch (e) { return {panels: {}}; }
+  }
+  function saveVisualWorkspace() {
+    var dash = findActiveDashboard();
+    if (!dash) return;
+    var rec = {panels: {}, updated: Date.now()};
+    Array.prototype.forEach.call(dash.querySelectorAll('.ag-vpanel'), function (panel) {
+      var id = panel.getAttribute('data-panel-id') || '';
+      if (!id) return;
+      var entry = {
+        zoom: Number(panel._vizZoom || 1),
+        expanded: panel.classList.contains('is-expanded')
+      };
+      var structure = panel.querySelector('.ag-viz-structure-select');
+      if (structure) entry.structure = structure.value;
+      var controls = {};
+      Array.prototype.forEach.call(panel.querySelectorAll('.ag-viz-embed-control'), function (ctl) {
+        var key = ctl.getAttribute('data-control-key') || '';
+        if (key) controls[key] = ctl.type === 'checkbox' ? !!ctl.checked : ctl.value;
+      });
+      if (Object.keys(controls).length) entry.embedded = controls;
+      rec.panels[id] = entry;
+    });
+    state.visualWorkspace = rec;
+    try { localStorage.setItem(vizWorkspaceKey(), JSON.stringify(rec)); } catch (e) {}
+    scheduleWorkspaceStateSave();
+  }
+  function vizSaveIfReady(panelEl) {
+    if (!panelEl) return;
+    var dash = panelEl.closest ? panelEl.closest('.ag-dashboard') : null;
+    if (dash && dash._restoring) return;
+    saveVisualWorkspace();
+  }
+  function vizRestoreWorkspace(dash) {
+    var saved = loadVisualWorkspace();
+    state.visualWorkspace = saved;
+    if (!dash || !saved || !saved.panels) return;
+    Array.prototype.forEach.call(dash.querySelectorAll('.ag-vpanel'), function (panel) {
+      var id = panel.getAttribute('data-panel-id') || '';
+      var rec = saved.panels[id];
+      if (!rec) return;
+      if (rec.zoom && Number(rec.zoom) > 1) vizApplyZoom(panel, rec.zoom, true);
+      if (rec.expanded) vizPanelToggleExpand(panel, true, true);
+      if (rec.embedded) panel._savedEmbedded = rec.embedded;
+      var structure = panel.querySelector('.ag-viz-structure-select');
+      if (structure && rec.structure) {
+        for (var i = 0; i < structure.options.length; i++) {
+          if (structure.options[i].value === rec.structure) {
+            structure.selectedIndex = i;
+            vizPanelSetStructureUrl(panel, rec.structure,
+              structure.options[i].textContent || '', true);
+            break;
+          }
+        }
+      }
+      var frame = panel.querySelector('.ag-viz-frame');
+      if (frame && rec.embedded) vizApplySavedEmbedControls(panel, frame, rec.embedded);
+    });
+  }
+  function vizLinkageTokens(selection) {
+    if (!selection || typeof selection !== 'object') return [];
+    var tokens = [];
+    function add(v) {
+      if (v == null) return;
+      var s = String(v).trim().toLowerCase();
+      if (s.length < 2 || s.length > 160) return;
+      if (/^[0-9.,% -]+$/.test(s)) return;
+      if (tokens.indexOf(s) < 0) tokens.push(s);
+    }
+    if (selection.row && typeof selection.row === 'object') {
+      Object.keys(selection.row).slice(0, 16).forEach(function (k) {
+        var v = selection.row[k];
+        if (v != null && String(v).trim() && String(v).length <= 160) {
+          String(v).split(/[;；|,]/).slice(0, 4).forEach(function (part) { add(part); });
+        }
+      });
+    }
+    if (selection.label) String(selection.label).split('·').slice(0, 3).forEach(function (part) { add(part); });
+    if (selection.value && selection.value !== selection.label) add(selection.value);
+    return tokens.slice(0, 12);
+  }
+  function vizApplyLinkage(selection) {
+    var dash = findActiveDashboard();
+    if (!dash) return;
+    var tokens = vizLinkageTokens(selection);
+    var active = !!(selection && tokens.length);
+    var linked = {};
+    Array.prototype.forEach.call(dash.querySelectorAll('.ag-vpanel'), function (panel) {
+      Array.prototype.forEach.call(panel.querySelectorAll('.ag-linked-match, .ag-linked-dim'), function (node) {
+        node.classList.remove('ag-linked-match', 'ag-linked-dim');
+      });
+      var old = panel.querySelector('.ag-vpanel-link-note');
+      if (old) old.remove();
+      if (!active) return;
+      var rows = panel.querySelectorAll(
+        '.ag-vpanel-body tbody tr, .ag-gallery-item, .ag-chart-bar, .ag-lit-row, .ag-genome-row');
+      var matched = 0;
+      Array.prototype.forEach.call(rows, function (row) {
+        var text = String(row.textContent || '') + ' ' + String(row.getAttribute && row.getAttribute('aria-label') || '') + ' ' +
+          String(row.getAttribute && row.getAttribute('data-label') || '');
+        text = text.toLowerCase();
+        var hit = tokens.some(function (tok) { return text.indexOf(tok) >= 0; });
+        if (hit) { row.classList.add('ag-linked-match'); matched += 1; }
+        else row.classList.add('ag-linked-dim');
+      });
+      var frame = panel.querySelector('.ag-viz-frame');
+      if (frame) {
+        try {
+          if (frame.contentWindow) frame.contentWindow.postMessage({
+            type: 'pvdb-linked-selection', tokens: tokens, selection: selection
+          }, location.origin);
+        } catch (e) {}
+      }
+      var nativeApi = panel._nativeApi;
+      if (nativeApi && typeof nativeApi.applyLinkage === 'function') {
+        try {
+          var nativeResult = nativeApi.applyLinkage(active ? tokens : [], selection);
+          if (nativeResult && typeof nativeResult.matched === 'number') matched = nativeResult.matched;
+        } catch (e) {}
+      }
+      if (matched > 0) {
+        linked[panel.getAttribute('data-panel-id') || panel.getAttribute('data-panel-type') || 'panel'] = matched;
+        var note = el('span', 'ag-vpanel-link-note', uiText('Linked: ', '联动：') + matched);
+        var head = panel.querySelector('.ag-vpanel-head');
+        if (head) head.appendChild(note); else panel.insertBefore(note, panel.firstChild);
+        if (state.visualMetrics) state.visualMetrics.linked_panels = Object.keys(linked).length;
+      } else if (frame || nativeApi) {
+        linked[panel.getAttribute('data-panel-id') || panel.getAttribute('data-panel-type') || 'panel'] = 0;
+      }
+    });
+    state.visualLinkage = { active: active, tokens: tokens, panels: linked };
+    try {
+      document.dispatchEvent(new CustomEvent('pvdp:panel-linkage', {
+        detail: { selection: selection, tokens: tokens, panels: linked, active: active }
+      }));
+    } catch (e) {}
+  }
+  function visualSelectionChip() {
+    var host = document.getElementById('ag-visual-selection');
+    if (host) return host;
+    var box = document.getElementById('composer-box');
+    if (!box && $('composer') && $('composer').parentNode) box = $('composer').parentNode;
+    if (!box) return null;
+    host = el('div', 'ag-visual-selection');
+    host.id = 'ag-visual-selection';
+    host.hidden = true;
+    var text = el('span', 'ag-visual-selection-text');
+    var clear = el('button', 'ag-visual-selection-clear', '×');
+    clear.type = 'button';
+    clear.title = uiText('Clear selection context', '清除选中上下文');
+    clear.setAttribute('aria-label', clear.title);
+    clear.onclick = function () { clearVisualSelection(); };
+    host.append(uiLabel('span', 'ag-visual-selection-label', 'Context', '上下文'), text, clear);
+    box.insertBefore(host, box.firstChild);
+    return host;
+  }
+  function renderVisualSelectionChip() {
+    var host = visualSelectionChip();
+    if (!host) return;
+    var sel = state.visualSelection;
+    if (!sel || typeof sel !== 'object') { host.hidden = true; return; }
+    var bits = [];
+    if (sel.panel) bits.push(String(sel.panel));
+    if (sel.type) bits.push(String(sel.type));
+    if (sel.label) bits.push(String(sel.label));
+    if (sel.value && sel.value !== sel.label) bits.push(String(sel.value));
+    var text = host.querySelector('.ag-visual-selection-text');
+    if (text) text.textContent = bits.join(' · ').slice(0, 180);
+    host.hidden = false;
+  }
+  function setVisualSelection(selection) {
+    if (!selection || typeof selection !== 'object') {
+      state.visualSelection = null;
+      renderVisualSelectionChip();
+      vizApplyLinkage(null);
+      return;
+    }
+    var clean = {};
+    ['panel', 'type', 'dataset', 'label', 'value', 'url', 'source', 'view', 'virus_id'].forEach(function (k) {
+      if (selection[k] != null && String(selection[k]).trim() !== '') {
+        clean[k] = String(selection[k]).slice(0, 300);
+      }
+    });
+    if (selection.row && typeof selection.row === 'object') {
+      var row = {};
+      Object.keys(selection.row).slice(0, 20).forEach(function (k) {
+        row[String(k).slice(0, 80)] = String(selection.row[k] == null ? '' : selection.row[k]).slice(0, 300);
+      });
+      clean.row = row;
+    }
+    state.visualSelection = clean;
+    if (state.visualMetrics) state.visualMetrics.selections++;
+    try { if (window.PVDPAgent && window.PVDPAgent.setSelection) window.PVDPAgent.setSelection(clean); } catch (e) {}
+    renderVisualSelectionChip();
+    vizApplyLinkage(clean);
+    scheduleWorkspaceStateSave();
+  }
+  function clearVisualSelection() {
+    state.visualSelection = null;
+    try { if (window.PVDPAgent && window.PVDPAgent.setSelection) window.PVDPAgent.setSelection(null); } catch (e) {}
+    renderVisualSelectionChip();
+    vizApplyLinkage(null);
+    scheduleWorkspaceStateSave();
+  }
+  function vizEmbedDoc(frame) {
+    try { return frame && frame.contentDocument ? frame.contentDocument : null; } catch (e) { return null; }
+  }
+  function vizDispatchViewCommand(panelEl, action, params) {
+    var frame = panelEl && panelEl.querySelector ? panelEl.querySelector('.ag-viz-frame') : null;
+    if (!frame) return;
+    var detail = {action: String(action || ''), params: params && typeof params === 'object' ? params : {}};
+    var doc = vizEmbedDoc(frame);
+    if (doc) {
+      try { doc.dispatchEvent(new CustomEvent('pvdb:view-command', {detail: detail})); } catch (e) {}
+    }
+    try {
+      if (frame.contentWindow) frame.contentWindow.postMessage({
+        type: 'pvdb-view-command', action: detail.action, params: detail.params
+      }, location.origin);
+    } catch (e) {}
+  }
+  function vizPanelSnapshot(panelEl) {
+    if (!panelEl) return null;
+    var id = panelEl.getAttribute('data-panel-id') || '';
+    var controls = {};
+    Array.prototype.forEach.call(panelEl.querySelectorAll('.ag-viz-embed-control'), function (ctl) {
+      var key = ctl.getAttribute('data-control-key') || '';
+      if (key) controls[key] = ctl.type === 'checkbox' ? !!ctl.checked : ctl.value;
+    });
+    var structure = panelEl.querySelector('.ag-viz-structure-select');
+    var frame = panelEl.querySelector('.ag-viz-frame');
+    var nativeApi = panelEl.querySelector('.ag-viz-native');
+    var nativeStructure = panelEl._nativeStructure;
+    return {
+      id: id,
+      type: panelEl.getAttribute('data-panel-type') || '',
+      zoom: Number(panelEl._vizZoom || 1),
+      expanded: panelEl.classList.contains('is-expanded'),
+      structure: structure ? structure.value : '',
+      structure_url: nativeStructure && nativeStructure.current ? (nativeStructure.current.url || '') : '',
+      native: !!nativeApi,
+      controls: controls,
+      src: frame ? (frame.getAttribute('src') || '') :
+        (nativeStructure && nativeStructure.current ? (nativeStructure.current.url || '') : '')
+    };
+  }
+  function vizPanelVisibleData(panelEl) {
+    if (!panelEl) return null;
+    var spec = panelEl._panelSpec || {};
+    if (Array.isArray(spec.rows)) {
+      var cols = Array.isArray(spec.columns) ? spec.columns : [];
+      return {kind: 'table', dataset: spec.dataset || spec.id || '',
+        columns: cols.slice(0, 20), rows: spec.rows.slice(0, 30),
+        total: spec.total != null ? spec.total : spec.rows.length};
+    }
+    if (Array.isArray(spec.items)) {
+      return {kind: 'gallery', items: spec.items.slice(0, 24).map(function (x) {
+        return {caption: x && x.caption || '', host: x && x.host || '', source: x && x.source || ''};
+      }), total: spec.total != null ? spec.total : spec.items.length};
+    }
+    if (Array.isArray(spec.segments)) {
+      return {kind: 'genome', segments: spec.segments.slice(0, 20)};
+    }
+    if (Array.isArray(spec.series)) {
+      return {kind: 'chart', series: spec.series.slice(0, 20)};
+    }
+    return {kind: spec.type || '', frame_url: spec.frame_url || spec.route || '',
+      options: Array.isArray(spec.options) ? spec.options.slice(0, 12).map(function (o) {
+        return {label: o && o.label || '', url: o && o.url || ''};
+      }) : []};
+  }
+  function vizApplyPanelSnapshot(panelEl, snap) {
+    if (!panelEl || !snap || typeof snap !== 'object') return false;
+    vizApplyZoom(panelEl, snap.zoom || 1, true);
+    vizPanelToggleExpand(panelEl, !!snap.expanded, true);
+    if (snap.structure) {
+      var structure = panelEl.querySelector('.ag-viz-structure-select');
+      if (structure) {
+        for (var i = 0; i < structure.options.length; i++) {
+          if (structure.options[i].value === snap.structure) {
+            structure.selectedIndex = i;
+            vizPanelSetStructureUrl(panelEl, snap.structure, structure.options[i].textContent || '', true);
+            break;
+          }
+        }
+      }
+    }
+    if (snap.controls && typeof snap.controls === 'object') {
+      Object.keys(snap.controls).forEach(function (key) {
+        vizSetEmbedControl(panelEl, key, snap.controls[key], true);
+      });
+    }
+    return true;
+  }
+  function vizRecordVerifiedAction(panelEl, action, before, after, result, forceVerified) {
+    if (!panelEl) return null;
+    var changed = JSON.stringify(before) !== JSON.stringify(after);
+    var ok = !result || result.ok !== false;
+    var verified = ok && (!!forceVerified || changed);
+    var dash = panelEl.closest ? panelEl.closest('.ag-dashboard') : null;
+    if (dash && changed) {
+      dash._visualUndo = dash._visualUndo || [];
+      dash._visualRedo = [];
+      dash._visualUndo.push({panel: before && before.id || '', snapshot: before});
+      if (dash._visualUndo.length > 40) dash._visualUndo.shift();
+    }
+    var receipt = {
+      action: String(action || ''),
+      component: panelEl.getAttribute('data-panel-id') || '',
+      before: before, after: after, changed: changed,
+      rendered: true, verified: verified,
+      status: verified ? 'completed' : (ok ? 'unverified' : 'failed'),
+      ts: Date.now()
+    };
+    state.visualReceipts = state.visualReceipts || [];
+    state.visualReceipts.push(receipt);
+    if (state.visualReceipts.length > 50) state.visualReceipts.shift();
+    if (state.visualMetrics && verified) state.visualMetrics.actions_verified++;
+    try {
+      if (window.PVDPAgent && window.PVDPAgent.setPageContext) {
+        window.PVDPAgent.setPageContext({last_action: receipt.action});
+      }
+      if (window.PVDPAgent && window.PVDPAgent.setLastReceipt) {
+        window.PVDPAgent.setLastReceipt(receipt);
+      }
+    } catch (e) {}
+    vizDispatchViewCommand(panelEl, action, {verified: verified, changed: changed});
+    return receipt;
+  }
+  function vizUndo(dash) {
+    dash = dash || findActiveDashboard();
+    if (!dash || !dash._visualUndo || !dash._visualUndo.length) return false;
+    var item = dash._visualUndo.pop();
+    var panel = dash.querySelector('[data-panel-id="' + item.panel + '"]');
+    if (!panel) return false;
+    var current = vizPanelSnapshot(panel);
+    dash._visualRedo = dash._visualRedo || [];
+    dash._visualRedo.push({panel: item.panel, snapshot: current});
+    dash._restoring = true;
+    try { vizApplyPanelSnapshot(panel, item.snapshot); } finally { dash._restoring = false; }
+    saveVisualWorkspace();
+    if (state.visualMetrics) state.visualMetrics.commands++;
+    return true;
+  }
+  function vizRedo(dash) {
+    dash = dash || findActiveDashboard();
+    if (!dash || !dash._visualRedo || !dash._visualRedo.length) return false;
+    var item = dash._visualRedo.pop();
+    var panel = dash.querySelector('[data-panel-id="' + item.panel + '"]');
+    if (!panel) return false;
+    var current = vizPanelSnapshot(panel);
+    dash._visualUndo = dash._visualUndo || [];
+    dash._visualUndo.push({panel: item.panel, snapshot: current});
+    dash._restoring = true;
+    try { vizApplyPanelSnapshot(panel, item.snapshot); } finally { dash._restoring = false; }
+    saveVisualWorkspace();
+    if (state.visualMetrics) state.visualMetrics.commands++;
+    return true;
+  }
+  function vizExecutePanelAction(panelEl, action, params) {
+    if (!panelEl) return {ok: false, error: 'missing_panel', verified: false};
+    params = params && typeof params === 'object' ? params : {};
+    var before = vizPanelSnapshot(panelEl);
+    var a = String(action || '').toLowerCase();
+    var ok = true;
+    if (a === 'zoom_in') ok = vizPanelZoom(panelEl, 1);
+    else if (a === 'zoom_out') ok = vizPanelZoom(panelEl, -1);
+    else if (a === 'reset' || a === 'reset_zoom' || a === 'reset_view') ok = vizPanelZoom(panelEl, 'reset');
+    else if (a === 'expand') ok = !!vizPanelToggleExpand(panelEl, true);
+    else if (a === 'collapse') { vizPanelToggleExpand(panelEl, false); ok = true; }
+    else if (a === 'switch_structure' || a === 'next_structure') ok = vizPanelNextStructure(panelEl);
+    else if (a === 'set_control') ok = vizSetEmbedControl(panelEl, params.key, params.value);
+    else if (a === 'click_control') ok = vizClickEmbedButton(panelEl, params.selector || '');
+    else if (a === 'export_table') {
+      var csv = null, buttons = panelEl.querySelectorAll('button');
+      for (var i = 0; i < buttons.length; i++) {
+        var txt = String(buttons[i].textContent || '').trim().toLowerCase();
+        if (txt === 'csv' || txt === '导出 csv' || txt === 'export csv') { csv = buttons[i]; break; }
+      }
+      if (csv) { csv.click(); ok = true; } else ok = false;
+    } else if (a === 'export_chart' || a === 'export_svg') {
+      var exp = panelEl.querySelector('.ag-chart-export') || panelEl.querySelector('button');
+      if (exp && panelEl.querySelector('.ag-chart-svg')) { exp.click(); ok = true; } else ok = false;
+    } else { ok = false; }
+    var after = vizPanelSnapshot(panelEl);
+    if (a === 'export_table' || a === 'export_chart' || a === 'export_svg') {
+      vizRecordVerifiedAction(panelEl, a, before, after, {ok: ok}, ok);
+    }
+    var last = state.visualReceipts && state.visualReceipts.length ? state.visualReceipts[state.visualReceipts.length - 1] : null;
+    var expectedAction = {reset: 'reset_zoom', reset_zoom: 'reset_zoom', reset_view: 'reset_zoom',
+      next_structure: 'switch_structure', switch_structure: 'switch_structure'}[a] || a;
+    if (!last || last.action !== expectedAction || last.ts < (params._ts || 0)) {
+      last = vizRecordVerifiedAction(panelEl, a, before, after, {ok: ok}, false);
+    }
+    return {ok: ok, verified: !!(last && last.verified), state: after, receipt: last};
+  }
+  function vizRegisterPanelSDK(panelEl, panel, dashCard) {
+    if (!window.PVDPAgent || !window.PVDPAgent.registerComponent) return;
+    if (!dashCard._dashId) dashCard._dashId = 'dash_' + (++state.dashboardSeq);
+    var compId = 'panel:' + dashCard._dashId + ':' + (panel.id || panel.type || 'panel');
+    panelEl.setAttribute('data-component-id', compId);
+    panelEl._componentId = compId;
+    var descriptor = {
+      id: compId,
+      type: String(panel.type || 'panel'),
+      title: String(panel.title_en || panel.title || panel.id || 'Panel'),
+      page: '/agent/',
+      interactive: Array.isArray(panel.actions) ? panel.actions.length > 0 : true,
+      getState: function () {
+        var snap = vizPanelSnapshot(panelEl) || {};
+        snap.panel_id = panel.id || '';
+        snap.title = panel.title_en || panel.title || '';
+        snap.selection = state.visualSelection && state.visualSelection.panel === panel.id ? state.visualSelection : null;
+        return snap;
+      },
+      getVisibleData: function () { return vizPanelVisibleData(panelEl); },
+      getSelection: function () {
+        return state.visualSelection && state.visualSelection.panel === panel.id ? state.visualSelection : null;
+      },
+      getAvailableActions: function () {
+        return Array.isArray(panel.actions) && panel.actions.length ? panel.actions : ['zoom_in', 'zoom_out', 'reset', 'expand', 'collapse'];
+      },
+      executeAction: function (action, params) { return vizExecutePanelAction(panelEl, action, params); },
+      exportView: function () {
+        return {panel: panel.id || panel.type, title: panel.title_en || panel.title || '',
+          state: vizPanelSnapshot(panelEl), data: vizPanelVisibleData(panelEl)};
+      },
+      restoreState: function (snap) {
+        var dash = panelEl.closest ? panelEl.closest('.ag-dashboard') : null;
+        if (dash) dash._restoring = true;
+        try { vizApplyPanelSnapshot(panelEl, snap); } finally { if (dash) dash._restoring = false; }
+        saveVisualWorkspace();
+        return true;
+      }
+    };
+    try { window.PVDPAgent.registerComponent(descriptor); } catch (e) {}
+    if (!panelEl._sdkBound) {
+      panelEl._sdkBound = true;
+      panelEl.addEventListener('click', function () {
+        try { if (window.PVDPAgent && window.PVDPAgent.setActiveComponent) window.PVDPAgent.setActiveComponent(compId); } catch (e) {}
+      }, true);
+    }
+  }
+  function vizApplySavedEmbedControls(panelEl, frame, saved) {
+    if (!panelEl || !frame || !saved || typeof saved !== 'object') return;
+    var doc = vizEmbedDoc(frame);
+    if (!doc) return;
+    Object.keys(saved).forEach(function (key) {
+      var ctl = panelEl.querySelector('.ag-viz-embed-control[data-control-key="' + (window.CSS && CSS.escape ? CSS.escape(key) : key) + '"]');
+      if (ctl) {
+        if (ctl.type === 'checkbox') ctl.checked = !!saved[key]; else ctl.value = String(saved[key] == null ? '' : saved[key]);
+      }
+      var target = doc.getElementById(key) || (doc.getElementsByName ? doc.getElementsByName(key)[0] : null);
+      if (!target) return;
+      if (target.type === 'checkbox') target.checked = !!saved[key];
+      else target.value = String(saved[key] == null ? '' : saved[key]);
+      try { target.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {}
+      if (target.type === 'search' || target.tagName === 'INPUT') {
+        try { target.dispatchEvent(new Event('input', {bubbles: true})); } catch (e) {}
+      }
+    });
+  }
+  function vizRefreshEmbedControls(panelEl, frame) {
+    if (!panelEl || !frame) return;
+    var doc = vizEmbedDoc(frame);
+    if (!doc || !doc.body) return;
+    var candidates = [];
+    try {
+      var nodes = doc.querySelectorAll('select, input[type="checkbox"], input[type="search"]');
+      Array.prototype.forEach.call(nodes, function (node) {
+        if (candidates.length >= 6) return;
+        if (node.disabled) return;
+        try { if (node.closest && node.closest('nav, header, #pvdb-nav')) return; } catch (e) {}
+        if (node.tagName === 'SELECT' && !node.options.length) return;
+        candidates.push(node);
+      });
+    } catch (e) { return; }
+    if (!candidates.length) return;
+    var sig = candidates.map(function (n) {
+      return (n.id || n.name || n.type || n.tagName) + ':' + (n.tagName === 'SELECT' ? n.options.length : n.type);
+    }).join('|');
+    if (panelEl._embedControlSig === sig && panelEl.querySelector('.ag-viz-embed-controls')) return;
+    panelEl._embedControlSig = sig;
+    var oldBar = panelEl.querySelector('.ag-viz-embed-controls');
+    if (oldBar) oldBar.remove();
+    var bar = el('div', 'ag-viz-embed-controls');
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', uiText('View controls', '视图控件'));
+    candidates.forEach(function (target, idx) {
+      var id = target.id || target.name || ('ctl_' + idx);
+      var label = '';
+      try {
+        label = target.getAttribute('aria-label') || '';
+        if (!label && target.id && doc.querySelector('label[for="' + target.id + '"]')) {
+          label = doc.querySelector('label[for="' + target.id + '"]').textContent || '';
+        }
+        if (!label) label = target.getAttribute('placeholder') || target.name || target.id || '';
+      } catch (e) {}
+      label = String(label || uiText('Control', '控件')).replace(/\s+/g, ' ').trim().slice(0, 32);
+      if (target.tagName === 'SELECT') {
+        var wrap = el('label', 'ag-viz-embed-ctl');
+        wrap.appendChild(el('span', 'ag-viz-embed-ctl-label', label));
+        var sel = el('select', 'ag-viz-embed-control');
+        sel.setAttribute('data-control-key', id);
+        sel.setAttribute('aria-label', label);
+        Array.prototype.forEach.call(target.options, function (opt) {
+          var o = el('option', '', String(opt.textContent || opt.value || '').slice(0, 60));
+          o.value = opt.value;
+          if (opt.selected) o.selected = true;
+          sel.appendChild(o);
+        });
+        sel.onchange = function () {
+          target.value = sel.value;
+          try { target.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {}
+          if (state.visualMetrics) state.visualMetrics.control_changes++;
+          vizDispatchViewCommand(panelEl, 'set_control', {key: id, value: sel.value});
+          vizSaveIfReady(panelEl);
+        };
+        wrap.appendChild(sel);
+        bar.appendChild(wrap);
+      } else if (target.type === 'checkbox') {
+        var cw = el('label', 'ag-viz-embed-ctl ag-viz-embed-ctl-check');
+        var cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'ag-viz-embed-control';
+        cb.setAttribute('data-control-key', id);
+        cb.checked = !!target.checked;
+        cb.onchange = function () {
+          target.checked = cb.checked;
+          try { target.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {}
+          if (state.visualMetrics) state.visualMetrics.control_changes++;
+          vizDispatchViewCommand(panelEl, 'set_control', {key: id, value: cb.checked});
+          vizSaveIfReady(panelEl);
+        };
+        cw.appendChild(cb);
+        cw.appendChild(el('span', '', ' ' + label));
+        bar.appendChild(cw);
+      } else if (target.type === 'search') {
+        var iw = el('label', 'ag-viz-embed-ctl');
+        iw.appendChild(el('span', 'ag-viz-embed-ctl-label', label));
+        var inp = document.createElement('input');
+        inp.type = 'search';
+        inp.className = 'ag-viz-embed-control';
+        inp.setAttribute('data-control-key', id);
+        inp.setAttribute('aria-label', label);
+        inp.placeholder = label;
+        inp.maxLength = 80;
+        inp.value = target.value || '';
+        var timer = null;
+        inp.oninput = function () {
+          clearTimeout(timer);
+          timer = setTimeout(function () {
+            target.value = inp.value;
+            try { target.dispatchEvent(new Event('input', {bubbles: true})); } catch (e) {}
+            if (state.visualMetrics) state.visualMetrics.control_changes++;
+            vizDispatchViewCommand(panelEl, 'set_control', {key: id, value: inp.value});
+            vizSaveIfReady(panelEl);
+          }, 180);
+        };
+        iw.appendChild(inp);
+        bar.appendChild(iw);
+      }
+    });
+    if (!bar.childElementCount) return;
+    var anchor = panelEl.querySelector('.ag-viz-frame-wrap');
+    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(bar, anchor);
+    else panelEl.appendChild(bar);
+    if (panelEl._savedEmbedded) vizApplySavedEmbedControls(panelEl, frame, panelEl._savedEmbedded);
+  }
+  function vizSetEmbedControl(panelEl, key, value, skipRecord) {
+    if (!panelEl) return false;
+    var vizBefore = skipRecord ? null : vizPanelSnapshot(panelEl);
+    var ctl = panelEl.querySelector('.ag-viz-embed-control[data-control-key="' + key + '"]');
+    if (!ctl) {
+      var controls = panelEl.querySelectorAll('.ag-viz-embed-control');
+      for (var i = 0; i < controls.length; i++) {
+        if ((controls[i].getAttribute('data-control-key') || '').toLowerCase().indexOf(String(key).toLowerCase()) >= 0) {
+          ctl = controls[i]; break;
+        }
+      }
+    }
+    if (!ctl) return false;
+    if (ctl.type === 'checkbox') {
+      ctl.checked = !!value;
+      if (ctl.onchange) ctl.onchange();
+      if (!skipRecord) vizRecordVerifiedAction(panelEl, 'set_control', vizBefore, vizPanelSnapshot(panelEl), {ok: true}, false);
+      return true;
+    }
+    if (!ctl.options) {
+      ctl.value = String(value == null ? '' : value);
+      try { if (ctl.oninput) ctl.oninput(); else if (ctl.onchange) ctl.onchange(); } catch (e) {}
+      if (!skipRecord) vizRecordVerifiedAction(panelEl, 'set_control', vizBefore, vizPanelSnapshot(panelEl), {ok: true}, false);
+      return true;
+    }
+    var targetValue = String(value);
+    var found = false;
+    for (var j = 0; j < ctl.options.length; j++) {
+      if (ctl.options[j].value === targetValue || ctl.options[j].textContent === targetValue) {
+        ctl.selectedIndex = j; found = true; break;
+      }
+    }
+    if (!found) return false;
+    if (ctl.onchange) ctl.onchange();
+    if (!skipRecord) vizRecordVerifiedAction(panelEl, 'set_control', vizBefore, vizPanelSnapshot(panelEl), {ok: true}, false);
+    return true;
+  }
+  function vizClickEmbedButton(panelEl, selector) {
+    if (!panelEl) return false;
+    var frame = panelEl.querySelector('.ag-viz-frame');
+    var doc = vizEmbedDoc(frame);
+    if (!doc) return false;
+    var btn = null;
+    try { btn = doc.querySelector(selector); } catch (e) { return false; }
+    if (!btn) return false;
+    try { btn.click(); return true; } catch (e) { return false; }
+  }
+  function panelElLoading(canvas) {
+    return canvas ? canvas.querySelector('.ag-viz-loading') : null;
+  }
+  function vizApplyZoom(panelEl, value, skipSave) {
+    if (!panelEl) return;
+    var z = Math.max(1, Math.min(2.6, Math.round(Number(value) * 100) / 100));
+    panelEl._vizZoom = z;
+    var frame = panelEl.querySelector('.ag-viz-frame, .ag-viz-native');
+    if (frame) {
+      frame.style.width = Math.round(z * 100) + '%';
+      frame.style.height = Math.round(z * 100) + '%';
+    }
+    var label = panelEl.querySelector('.ag-viz-zoom-label');
+    if (label) label.textContent = z.toFixed(2) + '×';
+    vizDispatchViewCommand(panelEl, 'zoom', {scale: z});
+    if (!skipSave) vizSaveIfReady(panelEl);
+  }
+  function vizPanelZoom(panelEl, dir) {
+    if (!panelEl) return false;
+    var before = vizPanelSnapshot(panelEl);
+    if (dir === 'reset') { vizApplyZoom(panelEl, 1); }
+    else {
+      var z = Number(panelEl._vizZoom || 1) + (dir > 0 ? 0.25 : -0.25);
+      vizApplyZoom(panelEl, z);
+    }
+    var after = vizPanelSnapshot(panelEl);
+    var dash = panelEl.closest ? panelEl.closest('.ag-dashboard') : null;
+    if (!(dash && dash._restoring)) {
+      vizRecordVerifiedAction(panelEl, dir === 'reset' ? 'reset_zoom' : (Number(dir) > 0 ? 'zoom_in' : 'zoom_out'), before, after, {ok: true}, false);
+    }
+    return true;
+  }
+  function vizPanelToggleExpand(panelEl, force, skipSave) {
+    if (!panelEl) return false;
+    var before = skipSave ? null : vizPanelSnapshot(panelEl);
+    var on = typeof force === 'boolean' ? force : !panelEl.classList.contains('is-expanded');
+    panelEl.classList.toggle('is-expanded', on);
+    var btn = panelEl.querySelector('[data-viz-action="expand"]');
+    if (btn) btn.textContent = on ? uiText('Collapse', '收起') : uiText('Expand', '展开');
+    vizDispatchViewCommand(panelEl, on ? 'expand' : 'collapse', {});
+    if (!skipSave) {
+      vizSaveIfReady(panelEl);
+      vizRecordVerifiedAction(panelEl, on ? 'expand' : 'collapse', before, vizPanelSnapshot(panelEl), {ok: true}, false);
+    }
+    return on;
+  }
+  function vizPanelSetStructureUrl(panelEl, url, label, skipSave) {
+    if (!panelEl) return false;
+    var nativeStructure = panelEl._nativeStructure;
+    if (nativeStructure && typeof nativeStructure.setIndex === 'function') {
+      var beforeNative = skipSave ? null : vizPanelSnapshot(panelEl);
+      var target = String(url || '');
+      var choices = nativeStructure.choices || [];
+      var idx = -1;
+      for (var ci = 0; ci < choices.length; ci++) {
+        if (choices[ci].value === target || (label && choices[ci].label === label)) { idx = ci; break; }
+      }
+      if (idx < 0) idx = 0;
+      nativeStructure.setIndex(idx);
+      if (!skipSave) {
+        vizSaveIfReady(panelEl);
+        vizRecordVerifiedAction(panelEl, 'switch_structure', beforeNative, vizPanelSnapshot(panelEl), {ok: true}, false);
+      }
+      return true;
+    }
+    var frame = panelEl.querySelector('.ag-viz-frame');
+    if (!frame) return false;
+    var safe = safeHref(vizInternalUrl(url));
+    if (!safe) return false;
+    var before = skipSave ? null : vizPanelSnapshot(panelEl);
+    frame.src = safe;
+    frame.addEventListener('load', function () {
+      polishEmbedIframe(frame);
+      vizRefreshEmbedControls(panelEl, frame);
+      var ld = panelEl.querySelector('.ag-viz-loading');
+      if (ld) ld.remove();
+    }, {once: true});
+    var active = panelEl.querySelector('.ag-viz-active-structure');
+    if (active) active.textContent = String(label || '');
+    if (!skipSave) {
+      vizSaveIfReady(panelEl);
+      vizRecordVerifiedAction(panelEl, 'switch_structure', before, vizPanelSnapshot(panelEl), {ok: true}, false);
+    }
+    return true;
+  }
+  function vizPanelNextStructure(panelEl) {
+    var sel = panelEl && panelEl.querySelector('.ag-viz-structure-select');
+    if (!sel || !sel.options.length) return false;
+    var next = (sel.selectedIndex + 1) % sel.options.length;
+    sel.selectedIndex = next;
+    vizPanelSetStructureUrl(panelEl, sel.value, sel.options[next].textContent || '');
+    return true;
+  }
+  // ------------------------------------------- Native visual panels
+  // The map/globe/structure/tree/network panels render inside the Agent
+  // document itself (ECharts, Canvas, 3Dmol, SVG).  They never create an
+  // iframe; same-origin public pages still receive linkage messages through
+  // PVDPAgent's page bridge.
+  function vizNativeShell(panel, wrap, type) {
+    var actions = Array.isArray(panel.actions) ? panel.actions : [];
+    var zoomable = actions.indexOf('zoom_in') >= 0 || actions.indexOf('zoom_out') >= 0 ||
+      /^(?:geomap|virus_globe|protein_viewer|phylo_tree|network_graph)$/.test(type);
+    var expandable = type === 'phylo_tree' || type === 'network_graph';
+    wrap.appendChild(vizPanelHeader(panel, {
+      buildTools: function (tools) {
+        if (zoomable) {
+          tools.appendChild(vizActionButton('−', uiText('Zoom out', '缩小'), function () { vizPanelZoom(wrap, -1); }));
+          tools.appendChild(el('span', 'ag-viz-zoom-label', '1.00×'));
+          tools.appendChild(vizActionButton('+', uiText('Zoom in', '放大'), function () { vizPanelZoom(wrap, 1); }));
+          tools.appendChild(vizActionButton('↺', uiText('Reset view', '重置视图'), function () { vizPanelZoom(wrap, 'reset'); }));
+        }
+        if (expandable) {
+          tools.appendChild(vizActionButton(uiText('Expand', '展开'), uiText('Expand panel', '展开面板'),
+            function () { vizPanelToggleExpand(wrap); }, 'ag-viz-expand-btn'));
+        }
+      }
+    }));
+    var height = Number(panel.height) || 420;
+    var canvas = el('div', 'ag-viz-frame-wrap ag-viz-native-wrap');
+    canvas.style.height = height + 'px';
+    var stage = el('div', 'ag-viz-native ag-viz-native-' + type);
+    canvas.appendChild(stage);
+    wrap.appendChild(canvas);
+    wrap._vizZoom = 1;
+    wrap._vizType = type;
+    return {canvas: canvas, stage: stage, type: type};
+  }
+  function vizNativeNotice(wrap, text, error) {
+    var notice = el('div', 'ag-viz-native-notice' + (error ? ' ag-viz-native-alert' : ''), text);
+    if (error) notice.setAttribute('role', 'alert');
+    wrap.appendChild(notice);
+    return notice;
+  }
+  function vizGeoFeatureNames(geo) {
+    var map = {};
+    (geo && Array.isArray(geo.features) ? geo.features : []).forEach(function (f) {
+      var name = f && f.properties && f.properties.name;
+      if (name) map[String(name).toLowerCase()] = String(name);
+    });
+    return map;
+  }
+  function vizRenderNativeMap(panel, wrap) {
+    var shell = vizNativeShell(panel, wrap, 'geomap');
+    var notice = vizNativeNotice(wrap, uiText('Loading map…', '地图加载中…'));
+    var rows = Array.isArray(panel.rows) ? panel.rows.filter(function (r) { return r && typeof r === 'object'; }) : [];
+    var points = [];
+    var chart = null;
+    var abort = wrap._nativeAbort || (wrap._nativeAbort = new AbortController());
+    var signal = abort.signal;
+    Promise.all([
+      requireLibrary('echarts', '/lib/echarts.min.js'),
+      fetch(String(panel.geojson_url || '/explore/countries/world_countries.geojson'), {credentials: 'same-origin'}).then(function (r) {
+        if (!r.ok) throw Error('geojson');
+        return r.json();
+      })
+    ]).then(function (res) {
+      if (!wrap.isConnected || signal.aborted) return;
+      var ec = res[0], geo = res[1];
+      var names = vizGeoFeatureNames(geo);
+      var unmatched = 0;
+      var groups = new Map();
+      rows.forEach(function (row) {
+        var raw = String(row.country || row.name || row.iso3 || row.Country || '').trim();
+        var name = names[raw.toLowerCase()] || '';
+        if (!name) { unmatched += 1; return; }
+        var value = Number(row.count != null ? row.count : row.value != null ? row.value : 0) || 0;
+        var prev = groups.get(name) || 0;
+        groups.set(name, prev + value);
+      });
+      points = [];
+      groups.forEach(function (value, name) { points.push({name: name, value: value}); });
+      notice.textContent = uiText('Native map · exact country-name matches only. Unmatched: ',
+        '原生地图 · 仅精确匹配国家名称，未匹配：') + unmatched + ' / ' + rows.length;
+      if (!ec.getMap('agNativeWorld')) ec.registerMap('agNativeWorld', geo);
+      chart = ec.init(shell.stage);
+      var observer = new ResizeObserver(function () {
+        if (chart && !signal.aborted) chart.resize();
+      });
+      observer.observe(shell.stage);
+      signal.addEventListener('abort', function () {
+        observer.disconnect();
+        if (chart) { chart.dispose(); chart = null; }
+      }, {once: true});
+      var maxValue = points.reduce(function (m, p) { return Math.max(m, Number(p.value) || 0); }, 0) || 1;
+      chart.setOption({
+        animation: false,
+        tooltip: {trigger: 'item', renderMode: 'richText', formatter: function (p) {
+          return p.name + ' · ' + (isFinite(p.value) ? vizFmtNumber(p.value) : '—');
+        }},
+        visualMap: {min: 0, max: maxValue, inRange: {color: ['#dceff5', '#116596']}, bottom: 8, left: 10, itemHeight: 70},
+        series: [{type: 'map', map: 'agNativeWorld', roam: true, data: points, selectedMode: false,
+          itemStyle: {areaColor: '#eff2f5', borderColor: '#cbd6df', borderWidth: .5},
+          emphasis: {itemStyle: {areaColor: '#9ed7ed'}}}]
+      });
+      chart.on('click', function (p) {
+        if (!p || !p.name) return;
+        var value = groups.has(p.name) ? groups.get(p.name) : 0;
+        setVisualSelection({panel: panel.id || 'distribution', type: 'map', label: p.name,
+          value: String(value), dataset: panel.dataset || 'regulatory.country-reported'});
+      });
+      wrap._nativeApi = {
+        zoom: function (factor) {
+          if (!chart) return;
+          var current = Number(chart.getOption().series[0].zoom || 1);
+          chart.setOption({series: [{zoom: Math.max(0.6, Math.min(12, current * factor))}]});
+        },
+        reset: function () { if (chart) chart.setOption({series: [{zoom: 1, center: null}]}); },
+        applyLinkage: function (tokens) {
+          if (!chart) return null;
+          var clean = (tokens || []).map(function (x) { return String(x || '').toLowerCase(); });
+          if (!clean.length) {
+            chart.setOption({series: [{data: points}]});
+            return null;
+          }
+          var matched = 0;
+          var data = points.map(function (p) {
+            var hit = clean.some(function (tok) { return String(p.name || '').toLowerCase().indexOf(tok) >= 0; });
+            if (hit) matched += 1;
+            return {name: p.name, value: p.value, itemStyle: hit ? {areaColor: '#f0a33a'} : {areaColor: '#dfe7ec', opacity: .55}};
+          });
+          chart.setOption({series: [{data: data}]});
+          return {matched: matched};
+        }
+      };
+    }).catch(function () {
+      if (!wrap.isConnected || signal.aborted) return;
+      notice.setAttribute('role', 'alert');
+      notice.textContent = uiText('Map unavailable. Inspect source rows or open the page.',
+        '底图不可用，请查看来源表或打开原页。');
+    });
+  }
+  function vizRenderNativeGlobe(panel, wrap) {
+    var shell = vizNativeShell(panel, wrap, 'virus_globe');
+    var notice = vizNativeNotice(wrap, uiText('Loading virus similarity globe…', '三维相似性地球加载中…'));
+    var canvas = el('canvas');
+    canvas.width = 640; canvas.height = Number(panel.height) || 480;
+    canvas.style.width = '100%'; canvas.style.height = '100%';
+    canvas.style.cursor = 'grab';
+    canvas.title = uiText('Drag to rotate; scroll to zoom; click a point to select', '拖动旋转、滚轮缩放、点击点选择');
+    shell.stage.appendChild(canvas);
+    var ctx = canvas.getContext && canvas.getContext('2d');
+    if (!ctx) { notice.textContent = uiText('Canvas unavailable.', 'Canvas 不可用。'); return; }
+    var state = {yaw: 0.35, pitch: -0.25, zoom: 1, points: [], highlight: [], selected: null, drag: null};
+    function colorFor(family) {
+      var palette = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#17becf', '#bcbd22', '#7f7f7f'];
+      var h = 0, text = String(family || 'Unassigned');
+      for (var i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
+      return palette[h % palette.length];
+    }
+    function project(pt, radius, cx, cy) {
+      var x = Number(pt.x) || 0, y = Number(pt.y) || 0, z = Number(pt.z) || 0;
+      var cyaw = Math.cos(state.yaw), syaw = Math.sin(state.yaw);
+      var x1 = x * cyaw - z * syaw;
+      var z1 = x * syaw + z * cyaw;
+      var cpitch = Math.cos(state.pitch), spitch = Math.sin(state.pitch);
+      var y1 = y * cpitch - z1 * spitch;
+      var z2 = y * spitch + z1 * cpitch;
+      return {x: cx + x1 * radius, y: cy - y1 * radius, z: z2, visible: z2 > -0.15};
+    }
+    function draw() {
+      if (!wrap.isConnected) return;
+      var w = canvas.clientWidth || 640, h = canvas.clientHeight || 420;
+      var dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      var cx = w / 2, cy = h / 2, radius = Math.min(w, h) * 0.40 * state.zoom;
+      var grad = ctx.createRadialGradient(cx - radius * .3, cy - radius * .3, radius * .1, cx, cy, radius);
+      grad.addColorStop(0, '#f4fbff'); grad.addColorStop(.7, '#dceef7'); grad.addColorStop(1, '#a9cbd9');
+      ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.fillStyle = grad; ctx.fill();
+      ctx.strokeStyle = 'rgba(31,111,169,.28)'; ctx.lineWidth = 1;
+      for (var lat = -60; lat <= 60; lat += 30) {
+        var yy = cy - Math.sin(lat * Math.PI / 180) * radius;
+        var rr = Math.cos(lat * Math.PI / 180) * radius;
+        ctx.beginPath(); ctx.ellipse(cx, yy, rr, Math.max(1, rr * .14), 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      for (var lon = 0; lon < 180; lon += 30) {
+        var lr = Math.sin(lon * Math.PI / 180) * radius;
+        ctx.beginPath(); ctx.ellipse(cx, cy, Math.abs(lr), radius, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      var proj = state.points.map(function (pt) { return {pt: pt, p: project(pt, radius, cx, cy)}; })
+        .filter(function (x) { return x.p.visible; })
+        .sort(function (a, b) { return a.p.z - b.p.z; });
+      proj.forEach(function (item) {
+        var text = [item.pt.name, item.pt.family, item.pt.host, item.pt.acc].join(' ').toLowerCase();
+        var hit = !state.highlight.length || state.highlight.some(function (t) { return text.indexOf(t) >= 0; });
+        var selected = state.selected === item.pt;
+        ctx.globalAlpha = state.highlight.length ? (hit ? 1 : .16) : (item.p.z > 0 ? .9 : .3);
+        ctx.beginPath();
+        ctx.arc(item.p.x, item.p.y, selected ? 5 : hit && state.highlight.length ? 3.2 : 2, 0, Math.PI * 2);
+        ctx.fillStyle = selected ? '#e04f2f' : colorFor(item.pt.family);
+        ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+      canvas._projected = proj;
+    }
+    var resizeObs = new ResizeObserver(draw);
+    resizeObs.observe(shell.stage);
+    canvas.addEventListener('pointerdown', function (ev) {
+      state.drag = {x: ev.clientX, y: ev.clientY, yaw: state.yaw, pitch: state.pitch};
+      canvas.style.cursor = 'grabbing';
+      try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+    });
+    canvas.addEventListener('pointermove', function (ev) {
+      if (!state.drag) return;
+      state.yaw = state.drag.yaw + (ev.clientX - state.drag.x) * 0.008;
+      state.pitch = Math.max(-1.25, Math.min(1.25, state.drag.pitch + (ev.clientY - state.drag.y) * 0.008));
+      draw();
+    });
+    canvas.addEventListener('pointerup', function (ev) {
+      if (!state.drag) return;
+      var moved = Math.abs(ev.clientX - state.drag.x) + Math.abs(ev.clientY - state.drag.y);
+      state.drag = null;
+      canvas.style.cursor = 'grab';
+      if (moved > 6) return;
+      var rect = canvas.getBoundingClientRect();
+      var mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+      var best = null, bestD = 100;
+      (canvas._projected || []).forEach(function (item) {
+        var d = Math.hypot(item.p.x - mx, item.p.y - my);
+        if (d < bestD) { bestD = d; best = item.pt; }
+      });
+      if (best) {
+        state.selected = best;
+        draw();
+        setVisualSelection({panel: panel.id || 'globe', type: 'globe', label: best.name || '',
+          value: best.acc || best.family || '', dataset: 'globe.similarity'});
+      }
+    });
+    canvas.addEventListener('wheel', function (ev) {
+      ev.preventDefault();
+      state.zoom = Math.max(0.65, Math.min(3.2, state.zoom * (ev.deltaY < 0 ? 1.08 : 0.92)));
+      draw();
+    }, {passive: false});
+    fetch(String(panel.data_url || '/globe/data/globe.json'), {credentials: 'same-origin'}).then(function (r) {
+      if (!r.ok) throw Error('globe');
+      return r.json();
+    }).then(function (doc) {
+      if (!wrap.isConnected) return;
+      var fields = doc && doc.fields ? doc.fields : {};
+      var names = fields.name || [], fam = fields.fam || [], x = fields.x || [], y = fields.y || [], z = fields.z || [];
+      var host = fields.host || [], acc = fields.acc || [];
+      var total = names.length;
+      var stride = Math.max(1, Math.ceil(total / 1400));
+      for (var i = 0; i < total; i += stride) {
+        state.points.push({name: names[i] || '', family: fam[i] || 'Unassigned', host: host[i] || '',
+          acc: acc[i] || '', x: x[i], y: y[i], z: z[i]});
+      }
+      notice.textContent = uiText('Native 3D globe · sequence-composition similarity · ',
+        '原生三维地球 · 序列组成相似性 · ') + state.points.length + ' / ' + total + uiText(' points', ' 个点');
+      draw();
+    }).catch(function () {
+      notice.setAttribute('role', 'alert');
+      notice.textContent = uiText('Globe data unavailable. Open the Virus Globe page.', '地球数据不可用，请打开原页。');
+      draw();
+    });
+    wrap._nativeApi = {
+      draw: draw,
+      reset: function () { state.yaw = 0.35; state.pitch = -0.25; state.zoom = 1; draw(); },
+      zoom: function (factor) { state.zoom = Math.max(0.65, Math.min(3.2, state.zoom * factor)); draw(); },
+      applyLinkage: function (tokens) {
+        state.highlight = (tokens || []).map(function (x) { return String(x || '').toLowerCase(); }).filter(Boolean);
+        draw();
+        if (!state.highlight.length) return null;
+        var matched = state.points.filter(function (pt) {
+          var text = [pt.name, pt.family, pt.host, pt.acc].join(' ').toLowerCase();
+          return state.highlight.some(function (t) { return text.indexOf(t) >= 0; });
+        }).length;
+        return {matched: matched};
+      }
+    };
+  }
+  function vizRenderNativeStructure(panel, wrap) {
+    var shell = vizNativeShell(panel, wrap, 'protein_viewer');
+    var options = Array.isArray(panel.options) ? panel.options.filter(function (o) { return o && (o.url || o.id || o.pdb); }) : [];
+    var defaultUrl = String(panel.frame_url || panel.default_url || panel.route || '');
+    var choices = [];
+    if (defaultUrl) choices.push({value: defaultUrl, label: uiText('Species structure library', '物种结构库'), option: null});
+    options.forEach(function (opt) {
+      var value = String(opt.url || opt.id || opt.acc || opt.pdb || '');
+      if (value && !choices.some(function (c) { return c.value === value; })) {
+        choices.push({value: value, label: String(opt.label || opt.entry || opt.accession || opt.pdb || 'protein'), option: opt});
+      }
+    });
+    var current = {url: defaultUrl, pdb: '', option: null};
+    var viewer = null;
+    var selectedChoice = 0;
+    var bar = el('div', 'ag-viz-native-tools');
+    var sel = null;
+    if (choices.length > 1) {
+      sel = el('select', 'ag-viz-structure-select');
+      sel.setAttribute('aria-label', uiText('Switch protein structure', '切换蛋白结构'));
+      choices.forEach(function (item, idx) {
+        var opt = el('option', '', item.label);
+        opt.value = item.value;
+        if (idx === 0) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.onchange = function () {
+        var idx = sel.selectedIndex;
+        var chosen = choices[idx] || choices[0];
+        selectedChoice = idx;
+        current.url = chosen.value;
+        current.option = chosen.option;
+        current.pdb = chosen.option ? String(chosen.option.pdb || (chosen.option.pdb_ids && chosen.option.pdb_ids[0]) || '') : '';
+        var active = wrap.querySelector('.ag-viz-active-structure');
+        if (active) active.textContent = chosen.label;
+        setStructureStatus(chosen.option && current.pdb ?
+          uiText('Selected ', '已选择 ') + chosen.label + (current.pdb ? ' · PDB ' + current.pdb + uiText('; click Load PDB to fetch coordinates.', '；点击加载 PDB 获取坐标。') : '') :
+          uiText('Selected ', '已选择 ') + chosen.label + '. ' + uiText('Choose a PDB/coordinate source.', '请选择 PDB 或本地坐标文件。'));
+        setVisualSelection({panel: panel.id || 'structures', type: 'structure', label: chosen.label, value: chosen.value});
+        vizSaveIfReady(wrap);
+        vizRecordVerifiedAction(wrap, 'switch_structure', vizPanelSnapshot(wrap), vizPanelSnapshot(wrap), {ok: true}, false);
+      };
+      bar.appendChild(sel);
+      bar.appendChild(vizActionButton(uiText('Next', '下一个'), uiText('Switch to next structure', '切换到下一个结构'),
+        function () { vizPanelNextStructure(wrap); }));
+    }
+    var active = el('span', 'ag-viz-active-structure ag-card-meta', choices.length ? choices[0].label : '');
+    bar.appendChild(active);
+    wrap.appendChild(bar);
+    var field = el('input');
+    field.type = 'search';
+    field.className = 'ag-viz-pdb-input';
+    field.placeholder = 'PDB ID';
+    field.setAttribute('aria-label', 'PDB ID');
+    field.maxLength = 4;
+    var loadPdbBtn = vizActionButton(uiText('Load PDB', '加载 PDB'), uiText('Load coordinates from RCSB (explicit action)', '从 RCSB 加载坐标（显式操作）'), function () {
+      var id = field.value.trim().toUpperCase();
+      if (!/^[1-9][A-Za-z0-9]{3}$/.test(id)) { setStructureStatus(uiText('Check the PDB ID.', '请检查 PDB 编号。'), true); return; }
+      loadStructure(id, null);
+    });
+    bar.appendChild(field);
+    bar.appendChild(loadPdbBtn);
+    var file = el('input');
+    file.type = 'file';
+    file.accept = '.pdb,.cif,.mmcif';
+    file.className = 'ag-viz-native-file';
+    file.setAttribute('aria-label', uiText('Local coordinates', '本地结构文件'));
+    file.onchange = function () { if (file.files && file.files[0]) loadStructure('', file.files[0]); };
+    bar.appendChild(file);
+    var notice = vizNativeNotice(wrap, uiText('Native 3Dmol structure panel. No external request is made until you load a PDB or choose a file.',
+      '原生 3Dmol 蛋白结构面板。加载 PDB 或选择本地文件前不会发起外部请求。'));
+    function setStructureStatus(text, error) {
+      notice.textContent = text;
+      if (error) notice.setAttribute('role', 'alert'); else notice.removeAttribute('role');
+    }
+    var stageWrap = el('div', 'ag-viz-native-structure-stage');
+    stageWrap.style.position = 'absolute'; stageWrap.style.inset = '0';
+    shell.stage.appendChild(stageWrap);
+    function setCurrentPdbFromOption() {
+      var opt = current.option;
+      current.pdb = opt ? String(opt.pdb || (opt.pdb_ids && opt.pdb_ids[0]) || '') : '';
+      if (!current.pdb && current.url) {
+        try {
+          var u = new URL(current.url, location.origin);
+          var acc = String(u.searchParams.get('acc') || '');
+          var m = acc.match(/\b([1-9][A-Za-z0-9]{3})\b/);
+          if (m && !/^[A-Z]{2}\d/.test(acc)) current.pdb = m[1].toUpperCase();
+        } catch (e) {}
+      }
+      field.value = current.pdb || '';
+    }
+    setCurrentPdbFromOption();
+    function loadStructure(pdbId, localFile) {
+      setStructureStatus(uiText('Loading structure…', '正在加载结构…'));
+      if (viewer) { try { viewer.clear(); } catch (e) {} viewer = null; }
+      stageWrap.replaceChildren();
+      var cap = 12 * 1024 * 1024;
+      var op = new AbortController();
+      var blob = localFile || null;
+      var req = blob ? Promise.resolve(blob) : fetch('https://files.rcsb.org/download/' + pdbId + '.cif',
+        {signal: op.signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error'}).then(function (r) {
+        if (!r.ok || Number(r.headers.get('Content-Length')) > cap) throw Error('source');
+        return r.blob();
+      });
+      req.then(function (b) {
+        if (!b || !b.size || b.size > cap) throw Error('file');
+        var fmt = localFile && /\.pdb$/i.test(localFile.name) ? 'pdb' : 'cif';
+        return b.text().then(function (text) {
+          if (!(fmt === 'pdb' ? /^(ATOM  |HETATM)/m : /_atom_site\.Cartn_x/i).test(text)) throw Error('coordinates');
+          return requireLibrary('$3Dmol', '/lib/3dmol/3Dmol-min.js').then(function (mol) {
+            if (!wrap.isConnected) return;
+            viewer = mol.createViewer(stageWrap, {backgroundColor: 'white'});
+            var model = viewer.addModel(text, fmt);
+            var atoms = model.selectedAtoms({});
+            if (!atoms.length) throw Error('empty');
+            var cartoon = {cartoon: {color: 'spectrum'}};
+            var sticks = {stick: {radius: 0.15}};
+            var style = function (spec) { viewer.setStyle({}, spec); viewer.render(); };
+            viewer.zoomTo();
+            style(atoms.some(function (a) { return a.atom === 'CA'; }) ? cartoon : sticks);
+            wrap._nativeStructure = {
+              viewer: viewer, style: style, cartoon: cartoon, sticks: sticks,
+              zoomTo: function () { viewer.zoomTo(); viewer.render(); },
+              rotate: function () { viewer.rotate(30, 'y'); viewer.render(); }
+            };
+            setStructureStatus((pdbId || (localFile && localFile.name) || '') + ' · ' + atoms.length +
+              uiText(' atoms · drag to rotate', ' 个原子 · 拖动旋转'));
+          });
+        });
+      }).catch(function () {
+        if (!wrap.isConnected) return;
+        setStructureStatus(uiText('Cannot display structure. Check WebGL, network or coordinates (PDB/mmCIF ≤ 12 MiB).',
+          '显示失败，请检查 WebGL、网络或坐标文件（PDB/mmCIF ≤ 12 MiB）。'), true);
+      });
+    }
+    var viewTools = el('div', 'ag-viz-native-tools');
+    viewTools.appendChild(vizActionButton(uiText('Rotate', '旋转'), '', function () {
+      if (wrap._nativeStructure) wrap._nativeStructure.rotate();
+    }));
+    viewTools.appendChild(vizActionButton(uiText('Cartoon', '带状'), '', function () {
+      if (wrap._nativeStructure) wrap._nativeStructure.style(wrap._nativeStructure.cartoon);
+    }));
+    viewTools.appendChild(vizActionButton(uiText('Sticks', '棒状'), '', function () {
+      if (wrap._nativeStructure) wrap._nativeStructure.style(wrap._nativeStructure.sticks);
+    }));
+    viewTools.appendChild(vizActionButton(uiText('Fit', '复位'), '', function () {
+      if (wrap._nativeStructure) wrap._nativeStructure.zoomTo();
+    }));
+    wrap.appendChild(viewTools);
+    wrap._nativeStructure = {
+      choices: choices, current: current, setIndex: function (index) {
+        if (!choices.length) return false;
+        var idx = ((Number(index) % choices.length) + choices.length) % choices.length;
+        selectedChoice = idx;
+        if (sel) sel.selectedIndex = idx;
+        var chosen = choices[idx];
+        current.url = chosen.value;
+        current.option = chosen.option;
+        var act = wrap.querySelector('.ag-viz-active-structure');
+        if (act) act.textContent = chosen.label;
+        setCurrentPdbFromOption();
+        return true;
+      },
+      load: loadStructure
+    };
+    wrap._nativeApi = {
+      applyLinkage: function (tokens) {
+        var clean = (tokens || []).map(function (x) { return String(x || '').toLowerCase(); }).filter(Boolean);
+        if (!clean.length) return null;
+        var matched = choices.filter(function (c) {
+          return clean.some(function (tok) { return String(c.label || '').toLowerCase().indexOf(tok) >= 0; });
+        }).length;
+        return {matched: matched};
+      }
+    };
+  }
+  function vizTreeNodeLeaves(node) {
+    if (!node) return 0;
+    var children = Array.isArray(node.ch) ? node.ch : [];
+    if (!children.length) return 1;
+    return children.reduce(function (sum, ch) { return sum + vizTreeNodeLeaves(ch); }, 0);
+  }
+  function vizRenderNativeTree(panel, wrap) {
+    var shell = vizNativeShell(panel, wrap, 'phylo_tree');
+    var notice = vizNativeNotice(wrap, uiText('Loading taxonomy tree…', '分类树加载中…'));
+    var treeUrl = String(panel.tree_url || '/reference/phylo/taxonomy_tree.json');
+    var taxon = String(panel.taxon || '');
+    if (!taxon) {
+      try {
+        var u = new URL(String(panel.frame_url || panel.route || ''), location.origin);
+        taxon = u.searchParams.get('q') || '';
+      } catch (e) {}
+    }
+    function findNode(node, name) {
+      if (!node || !name) return null;
+      if (String(node.n || '').toLowerCase() === name.toLowerCase()) return node;
+      var kids = Array.isArray(node.ch) ? node.ch : [];
+      for (var i = 0; i < kids.length; i++) {
+        var hit = findNode(kids[i], name);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    function showTree(rootNode, focus) {
+      var leaves = [];
+      var maxLeaves = 180;
+      var trunc = false;
+      function collect(node, depth, path) {
+        if (!node || leaves.length >= maxLeaves) { trunc = true; return; }
+        var kids = Array.isArray(node.ch) ? node.ch : [];
+        if (!kids.length || depth <= 0) {
+          leaves.push({node: node, depth: depth, path: path});
+          return;
+        }
+        kids.forEach(function (ch) { collect(ch, depth - 1, path.concat([node])); });
+      }
+      var depth = Math.max(2, Math.min(8, Number(panel.depth) || 6));
+      collect(focus || rootNode, depth, []);
+      if (!leaves.length) { notice.setAttribute('role', 'alert'); notice.textContent = uiText('No tree nodes available.', '没有可用的树节点。'); return; }
+      var rowH = 20, pad = 16, maxDepth = 0;
+      leaves.forEach(function (leaf) { maxDepth = Math.max(maxDepth, leaf.depth); });
+      var width = Math.max(480, 120 + (depth + 1) * 118);
+      var height = Math.max(220, leaves.length * rowH + pad * 2);
+      var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'ag-viz-native-svg ag-viz-tree-svg');
+      svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', String(panel.title_en || 'Phylogeny tree'));
+      svg.style.width = '100%'; svg.style.height = '100%';
+      svg.style.minHeight = Math.min(480, height) + 'px';
+      var positions = new Map();
+      leaves.forEach(function (leaf, idx) {
+        var y = pad + idx * rowH + rowH / 2;
+        var x = pad + leaf.depth * 118;
+        positions.set(leaf.node, {x: x, y: y, leaf: true, depth: leaf.depth});
+      });
+      function drawNode(node, depth) {
+        if (positions.has(node)) return positions.get(node);
+        var kids = Array.isArray(node.ch) ? node.ch : [];
+        var ys = [], xs = [];
+        kids.forEach(function (ch) {
+          var p = drawNode(ch, depth + 1);
+          if (p) { ys.push(p.y); xs.push(p.x); }
+        });
+        var pos;
+        if (ys.length) {
+          pos = {x: Math.min.apply(null, xs) - 12, y: (Math.min.apply(null, ys) + Math.max.apply(null, ys)) / 2, depth: depth};
+          var g = document.createElementNS(svg.namespaceURI, 'g');
+          g.setAttribute('class', 'ag-viz-tree-branch');
+          g.setAttribute('data-node', String(node.n || ''));
+          var line = document.createElementNS(svg.namespaceURI, 'path');
+          line.setAttribute('d', 'M ' + pos.x + ' ' + pos.y + ' H ' + (pos.x + 12));
+          line.setAttribute('fill', 'none'); line.setAttribute('stroke', '#a9bcc9'); line.setAttribute('stroke-width', '1.2');
+          svg.appendChild(line);
+          kids.forEach(function (ch) {
+            var cp = positions.get(ch) || drawNode(ch, depth + 1);
+            if (!cp) return;
+            var path = document.createElementNS(svg.namespaceURI, 'path');
+            path.setAttribute('d', 'M ' + (pos.x + 12) + ' ' + cp.y + ' H ' + cp.x);
+            path.setAttribute('fill', 'none'); path.setAttribute('stroke', '#a9bcc9'); path.setAttribute('stroke-width', '1.2');
+            svg.appendChild(path);
+          });
+        } else {
+          pos = {x: pad + depth * 118, y: pad + rowH / 2, leaf: true, depth: depth};
+        }
+        positions.set(node, pos);
+        return pos;
+      }
+      drawNode(focus || rootNode, 0);
+      svg.appendChild(document.createElementNS(svg.namespaceURI, 'g'));
+      var labels = document.createElementNS(svg.namespaceURI, 'g');
+      positions.forEach(function (pos, node) {
+        if (node !== focus && !positions.has(node)) return;
+        if (!pos) return;
+        var text = document.createElementNS(svg.namespaceURI, 'text');
+        text.setAttribute('x', pos.x + 5);
+        text.setAttribute('y', pos.y + 4);
+        text.setAttribute('font-size', '10.5');
+        text.setAttribute('fill', '#243b4a');
+        text.setAttribute('data-node', String(node.n || ''));
+        var isLeaf = !Array.isArray(node.ch) || !node.ch.length;
+        if (!isLeaf && pos.depth > 1) { text.setAttribute('fill', '#60788a'); }
+        var label = String(node.n || '');
+        var full = label;
+        if (label.length > 34) { full = label; label = label.slice(0, 32) + '…'; }
+        text.textContent = label;
+        var tip = document.createElementNS(svg.namespaceURI, 'title');
+        tip.textContent = full;
+        text.appendChild(tip);
+        text.setAttribute('class', 'ag-viz-tree-node' + (isLeaf ? ' is-leaf' : '') +
+          (taxon && label.toLowerCase() === taxon.toLowerCase() ? ' is-focus' : ''));
+        text.addEventListener('click', function () {
+          setVisualSelection({panel: panel.id || 'phylogeny', type: 'tree', label: full,
+            value: String(node.r || ''), dataset: panel.dataset || 'taxonomy.species'});
+        });
+        labels.appendChild(text);
+      });
+      svg.appendChild(labels);
+      shell.stage.replaceChildren(svg);
+      notice.textContent = uiText('Native taxonomy tree · ', '原生分类树 · ') +
+        (focus ? String(focus.n || '') : uiText('root', '根节点')) +
+        ' · ' + leaves.length + uiText(' visible leaves', ' 个可见叶节点') +
+        (trunc ? uiText(' (bounded view; open page for full tree)', '（视图有界，完整树请打开原页）') : '');
+      wrap._nativeApi = {
+        applyLinkage: function (tokens) {
+          var clean = (tokens || []).map(function (x) { return String(x || '').toLowerCase(); }).filter(Boolean);
+          var nodes = svg.querySelectorAll('.ag-viz-tree-node');
+          var matched = 0;
+          Array.prototype.forEach.call(nodes, function (n) {
+            var txt = String(n.textContent || '').toLowerCase();
+            var hit = clean.length && clean.some(function (tok) { return txt.indexOf(tok) >= 0; });
+            n.classList.toggle('ag-viz-native-hit', !!hit);
+            n.classList.toggle('ag-viz-native-dim', !!clean.length && !hit);
+            if (hit || (!clean.length && n.classList.contains('is-leaf'))) matched += hit ? 1 : 0;
+          });
+          return clean.length ? {matched: matched} : null;
+        }
+      };
+    }
+    fetch(treeUrl, {credentials: 'same-origin'}).then(function (r) {
+      if (!r.ok) throw Error('tree');
+      return r.json();
+    }).then(function (doc) {
+      if (!wrap.isConnected) return;
+      var root = doc && doc.tree ? doc.tree : null;
+      if (!root) throw Error('tree');
+      var focus = taxon ? findNode(root, taxon) : root;
+      if (taxon && !focus) {
+        notice.setAttribute('role', 'alert');
+        notice.textContent = uiText('Selected taxon unavailable. No substitute is shown.', '指定分类单元不可用，未展示其他树。');
+        return;
+      }
+      showTree(root, focus);
+    }).catch(function () {
+      if (!wrap.isConnected) return;
+      notice.setAttribute('role', 'alert');
+      notice.textContent = uiText('Tree data unavailable. Open the phylogeny page.', '分类树数据不可用，请打开原页。');
+    });
+  }
+  function vizRenderNativeNetwork(panel, wrap) {
+    var shell = vizNativeShell(panel, wrap, 'network_graph');
+    var notice = vizNativeNotice(wrap, uiText('Loading interaction network…', '互作网络加载中…'));
+    var rows = Array.isArray(panel.rows) ? panel.rows.filter(function (r) { return r && typeof r === 'object'; }) : [];
+    function renderGraph(graphRows) {
+      var nodes = new Map();
+      var edges = [];
+      function node(id, group) {
+        if (!nodes.has(id)) nodes.set(id, {id: id, group: group, degree: 0});
+        nodes.get(id).degree += 1;
+        return nodes.get(id);
+      }
+      graphRows.forEach(function (row) {
+        var v = String(row.virus || '').trim();
+        var vec = String(row.vector || '').trim();
+        var h = String(row.host || '').trim();
+        var mode = String(row.mode || '').trim();
+        if (v && vec) {
+          node(v, 'virus'); node(vec, 'vector');
+          edges.push({from: v, to: vec, mode: mode, kind: 'v-vec'});
+        }
+        if (v && h) {
+          node(v, 'virus'); node(h, 'host');
+          edges.push({from: v, to: h, mode: mode, kind: 'v-host'});
+        }
+        if (vec && h) {
+          node(vec, 'vector'); node(h, 'host');
+          edges.push({from: vec, to: h, mode: mode, kind: 'vec-host'});
+        }
+      });
+      if (!nodes.size) {
+        var emptySvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        emptySvg.setAttribute('class', 'ag-viz-network-svg');
+        emptySvg.setAttribute('viewBox', '0 0 640 300');
+        emptySvg.style.width = '100%'; emptySvg.style.height = '100%';
+        shell.stage.replaceChildren(emptySvg);
+        notice.textContent = uiText('No vector–virus–host triplets in this snapshot.', '当前快照没有媒介-病毒-宿主三元组。');
+        return;
+      }
+      var groups = {virus: [], vector: [], host: []};
+      nodes.forEach(function (n) { (groups[n.group] || groups.host).push(n); });
+      var width = 760, height = 420;
+      var layout = new Map();
+      function place(list, xFn) {
+        list.sort(function (a, b) { return b.degree - a.degree || a.id.localeCompare(b.id); });
+        list.forEach(function (n, idx) {
+          var y = list.length === 1 ? height / 2 : 42 + idx * ((height - 84) / (list.length - 1));
+          layout.set(n.id, {x: xFn(idx), y: y});
+        });
+      }
+      place(groups.vector, function () { return 110; });
+      place(groups.virus, function () { return width / 2; });
+      place(groups.host, function () { return width - 120; });
+      var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'ag-viz-native-svg ag-viz-network-svg');
+      svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+      svg.setAttribute('role', 'img');
+      svg.style.width = '100%'; svg.style.height = '100%';
+      edges.forEach(function (e) {
+        var a = layout.get(e.from), b = layout.get(e.to);
+        if (!a || !b) return;
+        var line = document.createElementNS(svg.namespaceURI, 'line');
+        line.setAttribute('x1', a.x); line.setAttribute('y1', a.y);
+        line.setAttribute('x2', b.x); line.setAttribute('y2', b.y);
+        line.setAttribute('stroke', e.kind === 'v-host' ? '#9dbbd0' : '#b7cddd');
+        line.setAttribute('stroke-width', e.kind === 'v-host' ? '1.2' : '1.6');
+        line.setAttribute('class', 'ag-viz-native-edge');
+        var tip = document.createElementNS(svg.namespaceURI, 'title');
+        tip.textContent = e.from + ' → ' + e.to + (e.mode ? ' · ' + e.mode : '');
+        line.appendChild(tip);
+        svg.appendChild(line);
+      });
+      var colors = {virus: '#1f77b4', vector: '#d06b45', host: '#4c9a6a'};
+      nodes.forEach(function (n) {
+        var p = layout.get(n.id);
+        var g = document.createElementNS(svg.namespaceURI, 'g');
+        g.setAttribute('class', 'ag-viz-native-node');
+        g.setAttribute('data-node', n.id);
+        var c = document.createElementNS(svg.namespaceURI, 'circle');
+        c.setAttribute('cx', p.x); c.setAttribute('cy', p.y);
+        c.setAttribute('r', Math.min(11, 4 + Math.sqrt(n.degree) * 1.4));
+        c.setAttribute('fill', colors[n.group] || colors.virus);
+        c.setAttribute('fill-opacity', '0.86');
+        g.appendChild(c);
+        var t = document.createElementNS(svg.namespaceURI, 'text');
+        t.setAttribute('x', p.x + (n.group === 'host' ? 8 : -8));
+        t.setAttribute('y', p.y + 3);
+        t.setAttribute('text-anchor', n.group === 'host' ? 'start' : 'end');
+        t.setAttribute('font-size', '9.5');
+        t.setAttribute('fill', '#324b5b');
+        t.textContent = n.id.length > 26 ? n.id.slice(0, 24) + '…' : n.id;
+        g.appendChild(t);
+        g.addEventListener('click', function () {
+          setVisualSelection({panel: panel.id || 'network', type: 'network', label: n.id,
+            value: n.group + ' · degree ' + n.degree, dataset: panel.dataset || 'network.triplets'});
+        });
+        svg.appendChild(g);
+      });
+      var legend = el('div', 'ag-viz-native-legend');
+      [['virus', 'Virus', '病毒'], ['vector', 'Vector', '媒介'], ['host', 'Host', '宿主']].forEach(function (entry) {
+        var span = el('span');
+        var dot = el('i'); dot.style.background = colors[entry[0]];
+        span.appendChild(dot); span.appendChild(document.createTextNode(uiText(entry[1], entry[2])));
+        legend.appendChild(span);
+      });
+      shell.stage.replaceChildren(svg);
+      wrap._nativeLegend = legend;
+      wrap.appendChild(legend);
+      notice.textContent = uiText('Native network · ', '原生互作网络 · ') + nodes.size +
+        uiText(' nodes · ', ' 个节点 · ') + edges.length + uiText(' edges', ' 条边');
+      wrap._nativeApi = {
+        applyLinkage: function (tokens) {
+          var clean = (tokens || []).map(function (x) { return String(x || '').toLowerCase(); }).filter(Boolean);
+          var groupsEls = svg.querySelectorAll('.ag-viz-native-node');
+          var matched = 0;
+          Array.prototype.forEach.call(groupsEls, function (g) {
+            var text = String(g.getAttribute('data-node') || '').toLowerCase();
+            var hit = clean.length && clean.some(function (tok) { return text.indexOf(tok) >= 0; });
+            g.classList.toggle('ag-viz-native-hit', !!hit);
+            g.classList.toggle('ag-viz-native-dim', !!clean.length && !hit);
+            if (hit) matched += 1;
+          });
+          return clean.length ? {matched: matched} : null;
+        }
+      };
+    }
+    renderGraph(rows);
+  }
+  function vizRenderNativePanel(panel, wrap) {
+    var type = String(panel.type || '');
+    if (type === 'geomap') vizRenderNativeMap(panel, wrap);
+    else if (type === 'virus_globe') vizRenderNativeGlobe(panel, wrap);
+    else if (type === 'protein_viewer') vizRenderNativeStructure(panel, wrap);
+    else if (type === 'phylo_tree') vizRenderNativeTree(panel, wrap);
+    else if (type === 'network_graph') vizRenderNativeNetwork(panel, wrap);
+    else vizRenderEmbedLegacy(panel, wrap);
+    if (panel.note) wrap.appendChild(uiLabel('div', 'ag-vpanel-note', String(panel.note), String(panel.note)));
+  }
+  function vizRenderEmbedLegacy(panel, wrap) {
+    var type = String(panel.type || '');
+    var height = Number(panel.height) || 420;
+    var frameUrl = vizInternalUrl(panel.frame_url || panel.route || '');
+    var actions = Array.isArray(panel.actions) ? panel.actions : [];
+    var zoomable = actions.indexOf('zoom_in') >= 0 || actions.indexOf('zoom_out') >= 0 ||
+      /^(?:geomap|virus_globe|protein_viewer|phylo_tree|network_graph)$/.test(type);
+    var expandable = type === 'phylo_tree' || type === 'network_graph';
+    var selects = [];
+    if (type === 'protein_viewer') {
+      selects.push({value: frameUrl, label: uiText('Species structure library', '物种结构库')});
+      (Array.isArray(panel.options) ? panel.options : []).forEach(function (opt) {
+        if (!opt || !opt.url) return;
+        var u = safeHref(vizInternalUrl(opt.url));
+        if (u) selects.push({value: u, label: String(opt.label || opt.id || 'protein')});
+      });
+    }
+    wrap.appendChild(vizPanelHeader(panel, {
+      buildTools: function (tools) {
+        if (zoomable) {
+          tools.appendChild(vizActionButton('−', uiText('Zoom out', '缩小'), function () { vizPanelZoom(wrap, -1); }));
+          var zl = el('span', 'ag-viz-zoom-label', '1.00×');
+          tools.appendChild(zl);
+          tools.appendChild(vizActionButton('+', uiText('Zoom in', '放大'), function () { vizPanelZoom(wrap, 1); }));
+          tools.appendChild(vizActionButton('↺', uiText('Reset zoom', '重置视图'), function () { vizPanelZoom(wrap, 'reset'); }));
+        }
+        if (expandable) {
+          tools.appendChild(vizActionButton(uiText('Expand', '展开'), uiText('Expand panel', '展开面板'),
+            function () { vizPanelToggleExpand(wrap); }, 'ag-viz-expand-btn'));
+        }
+      }
+    }));
+    if (selects.length > 1) {
+      var bar = el('div', 'ag-viz-controls');
+      bar.appendChild(uiLabel('span', 'ag-viz-control-label', 'Structure', '蛋白结构'));
+      var sel = el('select', 'ag-viz-structure-select');
+      sel.setAttribute('aria-label', uiText('Switch protein structure', '切换蛋白结构'));
+      selects.forEach(function (item) {
+        var opt = el('option', '', item.label);
+        opt.value = item.value;
+        if (item.value === frameUrl) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.onchange = function () {
+        var chosen = sel.options[sel.selectedIndex];
+        vizPanelSetStructureUrl(wrap, sel.value, chosen ? chosen.textContent : '');
+        setVisualSelection({
+          panel: wrap.getAttribute('data-panel-id') || 'structures',
+          type: 'structure',
+          label: chosen ? chosen.textContent : '',
+          value: sel.value
+        });
+      };
+      bar.appendChild(sel);
+      bar.appendChild(vizActionButton(uiText('Next', '下一个'), uiText('Switch to next structure', '切换到下一个结构'),
+        function () { vizPanelNextStructure(wrap); }));
+      var active = el('span', 'ag-viz-active-structure ag-card-meta', selects[0].label);
+      bar.appendChild(active);
+      wrap.appendChild(bar);
+    }
+    var canvas = el('div', 'ag-viz-frame-wrap');
+    canvas.style.height = height + 'px';
+    var frame = el('iframe', 'ag-viz-frame');
+    frame.src = safeHref(frameUrl) || frameUrl;
+    frame.loading = 'lazy';
+    frame.title = String(panel.title_en || panel.id || 'PVDP visual');
+    frame.setAttribute('allowfullscreen', '');
+    var loading = el('div', 'ag-viz-loading', uiText('Loading view…', '视图加载中…'));
+    canvas.appendChild(loading);
+    frame.addEventListener('load', function () {
+      polishEmbedIframe(frame);
+      var ld = panelElLoading(canvas);
+      if (ld) ld.remove();
+      if (state.visualMetrics) state.visualMetrics.frames_loaded++;
+      vizRefreshEmbedControls(wrap, frame);
+      [500, 1500, 3000].forEach(function (delay) {
+        setTimeout(function () {
+          if (!wrap.isConnected || !frame.isConnected) return;
+          vizRefreshEmbedControls(wrap, frame);
+        }, delay);
+      });
+    });
+    frame.addEventListener('error', function () {
+      if (state.visualMetrics) state.visualMetrics.frame_errors++;
+      var ld = panelElLoading(canvas);
+      if (ld) ld.textContent = uiText('View failed to load. Use “Open page ↗” to open it directly.',
+        '视图加载失败，可点击“打开页面 ↗”直接查看。');
+    });
+    canvas.appendChild(frame);
+    wrap.appendChild(canvas);
+    wrap._vizZoom = 1;
+    wrap._vizType = type;
+    if (panel.note) wrap.appendChild(uiLabel('div', 'ag-vpanel-note', String(panel.note), String(panel.note)));
+    if (!frameUrl) {
+      frame.remove();
+      canvas.appendChild(uiLabel('div', 'ag-vpanel-empty', 'No embed source available.', '没有可嵌入的视图。'));
+    }
+    return wrap;
+  }
+  function vizRenderChart(panel, wrap) {
+    var series = Array.isArray(panel.series) ? panel.series.filter(function (x) { return x && x.label != null; }) : [];
+    if (!series.length && Array.isArray(panel.rows)) {
+      series = panel.rows.map(function (r) {
+        if (!r || typeof r !== 'object') return null;
+        return {label: r.label || r.name || r.host || r.x || '', value: r.value != null ? r.value : r.count};
+      }).filter(Boolean);
+    }
+    series = series.slice(0, 12).map(function (x) {
+      return {label: String(x.label || ''), value: Number(x.value) || 0};
+    });
+    if (!series.length) {
+      wrap.appendChild(vizPanelHeader(panel));
+      wrap.appendChild(uiLabel('div', 'ag-vpanel-empty', 'No chart rows.', '没有可绘制的数据。'));
+      return wrap;
+    }
+    var maxVal = Math.max.apply(null, series.map(function (x) { return x.value; }).concat([1]));
+    var barH = 24, gap = 8, left = 146, right = 66, top = 14, width = 620;
+    var height = top * 2 + series.length * (barH + gap) + 18;
+    var parts = [];
+    parts.push('<svg class="ag-chart-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + width + ' ' + height +
+      '" role="img" aria-label="' + esc(panel.title_en || 'chart') + '">');
+    parts.push('<defs><linearGradient id="agChartGrad" x1="0" x2="1" y1="0" y2="0">' +
+      '<stop offset="0" stop-color="currentColor" stop-opacity="0.62"/>' +
+      '<stop offset="1" stop-color="currentColor" stop-opacity="0.95"/></linearGradient></defs>');
+    series.forEach(function (row, i) {
+      var y = top + i * (barH + gap);
+      var w = Math.max(2, Math.round((width - left - right) * row.value / maxVal));
+      parts.push('<text class="ag-chart-label" x="0" y="' + (y + 16) + '" font-size="11.5">' + esc(row.label.slice(0, 28)) + '</text>');
+      parts.push('<rect class="ag-chart-track" x="' + left + '" y="' + y + '" width="' + (width - left - right) +
+        '" height="' + barH + '" rx="5"></rect>');
+      parts.push('<rect class="ag-chart-bar" data-label="' + esc(row.label) + '" data-value="' + esc(String(row.value)) +
+        '" x="' + left + '" y="' + y + '" width="' + w + '" height="' + barH +
+        '" rx="5" fill="url(#agChartGrad)"><title>' + esc(row.label + ': ' + vizFmtNumber(row.value)) + '</title></rect>');
+      parts.push('<text class="ag-chart-value" x="' + (width - 4) + '" y="' + (y + 16) +
+        '" text-anchor="end" font-size="11">' + esc(vizFmtNumber(row.value)) + '</text>');
+    });
+    parts.push('</svg>');
+    wrap.appendChild(vizPanelHeader(panel, {
+      buildTools: function (tools) {
+        tools.appendChild(vizActionButton(uiText('Export SVG', '导出 SVG'), uiText('Download chart SVG', '下载图表 SVG'),
+          function () {
+            var svg = wrap.querySelector('.ag-chart-svg');
+            if (!svg) return;
+            downloadBlob(new Blob([svg.outerHTML], {type: 'image/svg+xml;charset=utf-8'}),
+              'PVDP-chart-' + (panel.id || 'chart') + '.svg');
+          }, 'ag-chart-export'));
+      }
+    }));
+    var box = el('div', 'ag-chart-wrap');
+    box.innerHTML = parts.join('');
+    Array.prototype.forEach.call(box.querySelectorAll('.ag-chart-bar'), function (bar) {
+      bar.style.cursor = 'pointer';
+      bar.addEventListener('click', function () {
+        setVisualSelection({panel: panel.id, type: 'chart', label: bar.getAttribute('data-label') || '',
+          value: bar.getAttribute('data-value') || ''});
+      });
+    });
+    wrap.appendChild(box);
+    if (panel.note) wrap.appendChild(uiLabel('div', 'ag-vpanel-note', String(panel.note), String(panel.note)));
+    return wrap;
+  }
+  function vizRenderTable(panel, wrap) {
+    wrap.appendChild(vizPanelHeader(panel));
+    var body = el('div', 'ag-vpanel-body');
+    var cols = Array.isArray(panel.columns) ? panel.columns : [];
+    var rows = Array.isArray(panel.rows) ? panel.rows : [];
+    if (!cols.length && rows.length && rows[0] && typeof rows[0] === 'object') cols = Object.keys(rows[0]);
+    if (cols.length && rows.length) {
+      var tableItem = Object.assign({}, panel, {
+        dataset: panel.dataset || panel.id,
+        tool: panel.tool || panel.id,
+        columns: cols, rows: rows,
+        total: panel.total != null ? panel.total : rows.length,
+        returned: panel.returned != null ? panel.returned : rows.length,
+        source: panel.source || panel.dataset || '',
+      });
+      var tableView = workView(cols, rows, null, tableItem);
+      body.appendChild(tableView);
+      body.addEventListener('click', function (ev) {
+        var tr = ev.target && ev.target.closest ? ev.target.closest('tbody tr') : null;
+        if (!tr) return;
+        var cells = Array.prototype.map.call(tr.cells || [], function (cell) { return cell.textContent; });
+        var row = {};
+        cols.forEach(function (col, idx) { row[col] = cells[idx] == null ? '' : cells[idx]; });
+        var label = cells.slice(0, 2).filter(Boolean).join(' · ');
+        setVisualSelection({panel: panel.id, type: 'table', dataset: panel.dataset || panel.id,
+          label: label, row: row});
+      });
+    } else {
+      body.appendChild(uiLabel('div', 'ag-vpanel-empty', 'No rows returned.', '没有返回记录。'));
+    }
+    wrap.appendChild(body);
+    if (panel.note) wrap.appendChild(uiLabel('div', 'ag-vpanel-note', String(panel.note), String(panel.note)));
+    return wrap;
+  }
+  function vizRenderGallery(panel, wrap) {
+    wrap.appendChild(vizPanelHeader(panel));
+    var items = Array.isArray(panel.items) ? panel.items : [];
+    if (!items.length) {
+      wrap.appendChild(uiLabel('div', 'ag-vpanel-empty', 'No photos returned.', '没有返回图片。'));
+      return wrap;
+    }
+    var grid = el('div', 'ag-gallery-grid');
+    items.forEach(function (item, idx) {
+      var src = safeHref(String(item.thumb || item.url || '')) || safeHref(String(item.url || ''));
+      if (!src) return;
+      var tile = el('button', 'ag-gallery-item');
+      tile.type = 'button';
+      tile.title = String(item.caption || '');
+      var img = document.createElement('img');
+      img.loading = 'lazy';
+      img.alt = String(item.caption || item.host || 'symptom photo');
+      img.src = src;
+      tile.appendChild(img);
+      var cap = el('span', 'ag-gallery-cap', String(item.caption || item.host || ''));
+      tile.appendChild(cap);
+      var badges = [];
+      if (item.host) badges.push(item.host);
+      if (item.source) badges.push(item.source);
+      if (badges.length) tile.appendChild(el('span', 'ag-gallery-meta', badges.join(' · ')));
+      tile.onclick = function () {
+        setVisualSelection({panel: panel.id, type: 'photo', label: item.caption || item.host || '',
+          source: item.source || '', url: item.url || item.thumb || ''});
+        openGalleryLightbox(items, idx);
+      };
+      grid.appendChild(tile);
+    });
+    wrap.appendChild(grid);
+    wrap.appendChild(uiLabel('div', 'ag-vpanel-note',
+      'Photos: ' + items.length + (panel.total != null ? ' / ' + panel.total : '') + ' · click to enlarge',
+      '图片：' + items.length + (panel.total != null ? ' / ' + panel.total : '') + ' · 点击放大'));
+    return wrap;
+  }
+  function renderGenomeSvg(panel) {
+    var segments = Array.isArray(panel.segments) ? panel.segments.filter(function (s) { return s && s.length; }) : [];
+    if (!segments.length) return null;
+    var total = segments.reduce(function (n, s) { return n + Math.max(0, Number(s.length) || 0); }, 0) || 1;
+    var width = 760, height = 148, x = 18, y = 46, trackW = width - 36, trackH = 26;
+    var colors = ['#2f7a9e', '#d06b45', '#5b8c5a', '#8c6bb1', '#c9a227', '#4c78a8', '#e45756', '#72b7b2'];
+    var parts = [];
+    parts.push('<svg class="ag-genome-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + width + ' ' + height +
+      '" role="img" aria-label="Genome segment track">');
+    var cursor = x;
+    segments.forEach(function (seg, i) {
+      var length = Math.max(0, Number(seg.length) || 0);
+      var w = Math.max(4, Math.round(trackW * length / total));
+      var color = colors[i % colors.length];
+      parts.push('<rect class="ag-genome-seg" x="' + cursor + '" y="' + y + '" width="' + w + '" height="' + trackH +
+        '" rx="5" fill="' + color + '"><title>' + esc(String(seg.name || 'Genome') + ' · ' + vizFmtNumber(length) + ' nt · ' + String(seg.accession || '')) + '</title></rect>');
+      parts.push('<text class="ag-genome-label" x="' + (cursor + w / 2) + '" y="' + (y - 8) +
+        '" text-anchor="middle" font-size="11">' + esc(String(seg.name || 'Genome').slice(0, 16)) + '</text>');
+      parts.push('<text class="ag-genome-len" x="' + (cursor + w / 2) + '" y="' + (y + trackH + 16) +
+        '" text-anchor="middle" font-size="10">' + esc(String(seg.accession || '').slice(0, 14)) + '</text>');
+      cursor += w;
+    });
+    parts.push('<text class="ag-genome-total" x="' + x + '" y="' + (height - 8) +
+      '" font-size="10.5">' + esc((panel.genome_type ? panel.genome_type + ' · ' : '') +
+      'total ' + vizFmtNumber(total) + ' nt · ' + segments.length + ' segment(s)') + '</text>');
+    parts.push('</svg>');
+    var box = el('div', 'ag-genome-wrap');
+    box.innerHTML = parts.join('');
+    return box;
+  }
+  function vizRenderGenome(panel, wrap) {
+    wrap.appendChild(vizPanelHeader(panel, {
+      buildTools: function (tools) {
+        tools.appendChild(vizActionButton(uiText('Export SVG', '导出 SVG'), uiText('Download genome SVG', '下载基因组 SVG'),
+          function () {
+            var svg = wrap.querySelector('.ag-genome-svg');
+            if (svg) downloadBlob(new Blob([svg.outerHTML], {type: 'image/svg+xml;charset=utf-8'}),
+              'PVDP-genome-' + (panel.id || 'genome') + '.svg');
+          }));
+      }
+    }));
+    var svgBox = renderGenomeSvg(panel);
+    if (svgBox) wrap.appendChild(svgBox);
+    var list = el('div', 'ag-genome-list');
+    (panel.segments || []).slice(0, 12).forEach(function (seg) {
+      if (!seg) return;
+      var row = el('div', 'ag-genome-row');
+      var link = el('a', 'ag-evidence-link', String(seg.name || 'Genome') + ' · ' + vizFmtNumber(seg.length) + ' nt');
+      link.href = safeHref(vizInternalUrl(seg.url)) || '#';
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      row.appendChild(link);
+      row.appendChild(el('code', 'ag-genome-acc', String(seg.accession || '')));
+      list.appendChild(row);
+    });
+    wrap.appendChild(list);
+    if (panel.note) wrap.appendChild(uiLabel('div', 'ag-vpanel-note', String(panel.note), String(panel.note)));
+    return wrap;
+  }
+  function vizRenderLiterature(panel, wrap) {
+    wrap.appendChild(vizPanelHeader(panel));
+    var body = el('div', 'ag-vpanel-body');
+    renderLiteratureCardBody(body, panel);
+    wrap.appendChild(body);
+    return wrap;
+  }
+  function vizRenderDocument(panel, wrap) {
+    wrap.appendChild(vizPanelHeader(panel));
+    var body = el('div', 'ag-vpanel-body ag-vdoc-body');
+    var text = String(panel.text || panel.markdown || panel.preview || '');
+    if (text) {
+      try { paintAnswer(body, text, false); } catch (e) { body.textContent = text; }
+    } else if (panel.url) {
+      var iframe = el('iframe', 'ag-viz-frame');
+      iframe.src = safeHref(vizInternalUrl(panel.url));
+      iframe.style.height = (Number(panel.height) || 380) + 'px';
+      iframe.title = String(panel.title_en || 'document');
+      body.appendChild(iframe);
+    } else {
+      body.appendChild(uiLabel('div', 'ag-vpanel-empty', 'No document preview.', '没有可预览的文档。'));
+    }
+    wrap.appendChild(body);
+    return wrap;
+  }
+  function openGalleryLightbox(items, start) {
+    var list = Array.isArray(items) ? items.filter(function (x) { return x && (x.url || x.thumb); }) : [];
+    if (!list.length) return;
+    var idx = Math.max(0, Math.min(list.length - 1, Number(start) || 0));
+    var dlg = document.createElement('dialog');
+    dlg.className = 'ag-gallery-dialog';
+    dlg.setAttribute('aria-label', uiText('Image viewer', '图片查看器'));
+    var img = document.createElement('img');
+    img.className = 'ag-gallery-full';
+    var cap = el('div', 'ag-gallery-dialog-cap');
+    var meta = el('div', 'ag-gallery-dialog-meta');
+    var bar = el('div', 'ag-gallery-dialog-bar');
+    var prev = vizActionButton('‹', uiText('Previous', '上一张'), function () { show(idx - 1); });
+    var next = vizActionButton('›', uiText('Next', '下一张'), function () { show(idx + 1); });
+    var close = vizActionButton(uiText('Close', '关闭'), uiText('Close', '关闭'), function () { dlg.close(); });
+    var full = el('a', 'ag-viz-btn', uiText('Open source ↗', '打开来源 ↗'));
+    full.target = '_blank';
+    full.rel = 'noopener noreferrer';
+    bar.append(prev, next, full, close);
+    var wrap = el('div', 'ag-gallery-dialog-body');
+    wrap.append(img, cap, meta, bar);
+    dlg.appendChild(wrap);
+    function show(n) {
+      idx = (n + list.length) % list.length;
+      var item = list[idx] || {};
+      var src = safeHref(String(item.url || item.thumb || '')) || safeHref(String(item.thumb || ''));
+      if (src) img.src = src;
+      cap.textContent = String(item.caption || item.host || '');
+      meta.textContent = [item.host, item.symptoms, item.source].filter(Boolean).join(' · ');
+      var page = safeHref(String(item.page || ''));
+      full.style.display = page ? '' : 'none';
+      if (page) full.href = page;
+    }
+    show(idx);
+    dlg.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowLeft') show(idx - 1);
+      else if (ev.key === 'ArrowRight') show(idx + 1);
+    });
+    dlg.addEventListener('close', function () { if (dlg.parentNode) dlg.parentNode.removeChild(dlg); });
+    document.body.appendChild(dlg);
+    try { dlg.showModal(); } catch (e) { dlg.setAttribute('open', ''); }
+  }
+  function vizRenderDashboardPanel(panel, dashCard) {
+    if (!panel || typeof panel !== 'object') return null;
+    var type = String(panel.type || '');
+    var wrap = el('section', 'ag-vpanel ag-vpanel-' + type.replace(/[^a-z0-9_-]/gi, '-') +
+      (Number(panel.span) === 1 ? '' : ' ag-vpanel-wide'));
+    wrap.setAttribute('data-panel-type', type);
+    wrap.setAttribute('data-panel-id', String(panel.id || type));
+    wrap._panelSpec = panel;
+    if (type === 'geomap' || type === 'virus_globe' || type === 'protein_viewer' ||
+        type === 'phylo_tree' || type === 'network_graph') {
+      vizRenderNativePanel(panel, wrap);
+    } else if (type === 'datatable' || type === 'table') {
+      vizRenderTable(panel, wrap);
+    } else if (type === 'chart') {
+      vizRenderChart(panel, wrap);
+    } else if (type === 'image_gallery') {
+      vizRenderGallery(panel, wrap);
+    } else if (type === 'genome_viewer') {
+      vizRenderGenome(panel, wrap);
+    } else if (type === 'literature') {
+      vizRenderLiterature(panel, wrap);
+    } else if (type === 'document') {
+      vizRenderDocument(panel, wrap);
+    } else {
+      wrap.appendChild(vizPanelHeader(panel));
+      wrap.appendChild(el('pre', 'ag-process-text', JSON.stringify(panel, null, 1).slice(0, 4000)));
+    }
+    try { vizRegisterPanelSDK(wrap, panel, dashCard); } catch (e) {}
+    return wrap;
+  }
+  function renderDashboardCard(card, it) {
+    card.classList.add('ag-dashboard');
+    card._dashboard = it;
+    var ident = it.identity && typeof it.identity === 'object' ? it.identity : {};
+    var head = el('div', 'ag-dash-head');
+    var titleWrap = el('div', 'ag-dash-title');
+    var display = String(ident.name || ident.species || it.title || 'PVDP visual dashboard');
+    titleWrap.appendChild(el('strong', 'ag-dash-name', display));
+    if (ident.chinese && ident.chinese !== display) titleWrap.appendChild(el('span', 'ag-profile-zh', String(ident.chinese)));
+    if (ident.species && ident.species !== display) titleWrap.appendChild(el('span', 'ag-profile-species', String(ident.species)));
+    if (ident.virus_id) titleWrap.appendChild(el('code', 'ag-profile-badge', String(ident.virus_id)));
+    var chips = [ident.abbreviation, ident.family, ident.genus, ident.genome].filter(Boolean);
+    if (chips.length) titleWrap.appendChild(el('span', 'ag-dash-chips', chips.join(' · ')));
+    head.appendChild(titleWrap);
+    var actions = el('div', 'ag-dash-actions');
+    actions.appendChild(vizActionButton(uiText('Undo', '撤销'), uiText('Undo last visual action', '撤销上一步视觉操作'),
+      function () { if (vizUndo(card)) toast(uiText('Undone', '已撤销')); else toast(uiText('Nothing to undo', '没有可撤销操作')); }, 'ag-dash-undo'));
+    actions.appendChild(vizActionButton(uiText('Redo', '重做'), uiText('Redo visual action', '重做视觉操作'),
+      function () { if (vizRedo(card)) toast(uiText('Redone', '已重做')); else toast(uiText('Nothing to redo', '没有可重做操作')); }, 'ag-dash-redo'));
+    actions.appendChild(vizActionButton(uiText('Fullscreen', '全屏'), uiText('Toggle dashboard fullscreen', '切换工作台全屏'),
+      function () { card.classList.toggle('ag-dash-fullscreen'); }, 'ag-dash-fullscreen-btn'));
+    actions.appendChild(vizActionButton(uiText('Export JSON', '导出 JSON'), uiText('Download dashboard data', '下载工作台数据'),
+      function () {
+        downloadBlob(new Blob([JSON.stringify(it, null, 2)], {type: 'application/json;charset=utf-8'}),
+          'PVDP-dashboard-' + (ident.virus_id || 'virus') + '.json');
+      }));
+    head.appendChild(actions);
+    card.appendChild(head);
+    var panels = Array.isArray(it.panels) ? it.panels.filter(function (p) { return p && typeof p === 'object'; }) : [];
+    if (panels.length) {
+      var grid = el('div', 'ag-dash-grid');
+      panels.forEach(function (panel, idx) {
+        var node = vizRenderDashboardPanel(panel, card);
+        if (node) {
+          node.classList.add('ag-vpanel-reveal');
+          node.style.animationDelay = Math.min(280, idx * 35) + 'ms';
+          grid.appendChild(node);
+        }
+      });
+      card.appendChild(grid);
+    } else {
+      card.appendChild(uiLabel('div', 'ag-vpanel-empty', 'No dashboard panels available.', '没有可展示的面板。'));
+    }
+    state.activeDashboard = card;
+    try {
+      if (window.PVDPAgent && window.PVDPAgent.setPageContext) {
+        window.PVDPAgent.setPageContext({
+          path: '/agent/', title: 'PVDP Agent workspace', view: 'workspace',
+          selected_entity: display,
+          data_version: it.snapshot || (it.identity && it.identity.virus_id) || ''
+        });
+      }
+    } catch (e) {}
+    card._restoring = true;
+    try { vizRestoreWorkspace(card); } catch (e) {}
+    card._restoring = false;
+    try { vizApplyLinkage(state.visualSelection); } catch (e) {}
+    var footer = el('div', 'ag-dash-footer');
+    if (Array.isArray(it.links) && it.links.length) {
+      var links = el('div', 'ag-dash-links');
+      links.appendChild(uiLabel('span', 'ag-answer-links-label', 'Pages', '页面'));
+      it.links.forEach(function (l) {
+        if (!l || !l.url) return;
+        var href = safeHref(vizInternalUrl(l.url));
+        if (!href) return;
+        var a = el('a', 'ag-resource-link', String(l.label || l.label_zh || l.url));
+        a.href = href;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        links.appendChild(a);
+      });
+      footer.appendChild(links);
+    }
+    if (Array.isArray(it.warnings) && it.warnings.length) {
+      footer.appendChild(uiLabel('div', 'ag-vpanel-note ag-dash-warning',
+        'Some panels unavailable: ' + it.warnings.join(' · '),
+        '部分面板不可用：' + it.warnings.join(' · ')));
+    }
+    if (Array.isArray(it.notes) && it.notes.length) {
+      footer.appendChild(el('div', 'ag-card-note', it.notes.join(' · ')));
+    }
+    if (footer.childElementCount) card.appendChild(footer);
+    state.activeDashboard = card;
+  }
+  function findActiveDashboard() {
+    if (state.activeDashboard && state.activeDashboard.isConnected &&
+        state.activeDashboard.querySelector('.ag-dash-grid')) {
+      return state.activeDashboard;
+    }
+    var nodes = document.querySelectorAll('#messages .ag-dashboard');
+    return nodes.length ? nodes[nodes.length - 1] : null;
+  }
+  function dashboardPanelByType(dash, types) {
+    if (!dash) return null;
+    for (var i = 0; i < types.length; i++) {
+      var node = dash.querySelector('[data-panel-type="' + types[i] + '"]');
+      if (node) return node;
+    }
+    return null;
+  }
+  function runVisualCommands(text) {
+    var dash = findActiveDashboard();
+    if (!dash) return [];
+    var raw = String(text || '').toLowerCase();
+    var done = [];
+    function has(words) { return words.some(function (w) { return raw.indexOf(w.toLowerCase()) >= 0; }); }
+    if (has(['放大地图', '放大', 'zoom in', 'enlarge', '地图放大'])) {
+      var zoomTarget = dashboardPanelByType(dash, ['geomap', 'virus_globe']) ||
+        dash.querySelector('[data-panel-type]');
+      if (zoomTarget && vizPanelZoom(zoomTarget, 1)) done.push(uiText('Map zoomed in', '已放大地图'));
+    }
+    if (has(['缩小地图', '缩小', 'zoom out', '地图缩小'])) {
+      var zoomOutTarget = dashboardPanelByType(dash, ['geomap', 'virus_globe']) ||
+        dash.querySelector('[data-panel-type]');
+      if (zoomOutTarget && vizPanelZoom(zoomOutTarget, -1)) done.push(uiText('Map zoomed out', '已缩小地图'));
+    }
+    if (has(['重置地图', '重置视图', 'reset map', 'reset view', '恢复地图'])) {
+      var resetTarget = dashboardPanelByType(dash, ['geomap', 'virus_globe']) ||
+        dash.querySelector('[data-panel-type]');
+      if (resetTarget && vizPanelZoom(resetTarget, 'reset')) done.push(uiText('View reset', '已重置视图'));
+    }
+    if (has(['展开进化树', '展开系统发育树', 'expand tree', 'expand phylogeny', '展开系统树'])) {
+      var tree = dashboardPanelByType(dash, ['phylo_tree']);
+      if (tree && vizPanelToggleExpand(tree, true)) done.push(uiText('Phylogeny tree expanded', '已展开进化树'));
+    }
+    if (has(['收起进化树', '收起系统发育树', 'collapse tree', 'collapse phylogeny'])) {
+      var tree2 = dashboardPanelByType(dash, ['phylo_tree']);
+      if (tree2 && vizPanelToggleExpand(tree2, false)) done.push(uiText('Phylogeny tree collapsed', '已收起进化树'));
+    }
+    if (has(['展开网络', 'expand network'])) {
+      var net = dashboardPanelByType(dash, ['network_graph']);
+      if (net && vizPanelToggleExpand(net, true)) done.push(uiText('Network expanded', '已展开互作网络'));
+    }
+    if (has(['收起网络', 'collapse network'])) {
+      var netCollapse = dashboardPanelByType(dash, ['network_graph']);
+      if (netCollapse && vizPanelToggleExpand(netCollapse, false)) done.push(uiText('Network collapsed', '已收起互作网络'));
+    }
+    if (has(['切换蛋白结构', '切换结构', '下一个结构', '下一个蛋白', 'next structure', 'next protein',
+             'switch protein', 'switch structure', '换一个结构'])) {
+      var prot = dashboardPanelByType(dash, ['protein_viewer']);
+      if (prot && vizPanelNextStructure(prot)) done.push(uiText('Protein structure switched', '已切换蛋白结构'));
+    }
+    if (has(['把表格导出', '导出表格', '下载表格', 'export table', 'download table', '导出 csv', '导出csv'])) {
+      var dt = dashboardPanelByType(dash, ['datatable', 'table']);
+      if (dt) {
+        var csvBtn = null;
+        var buttons = dt.querySelectorAll('button');
+        for (var i = 0; i < buttons.length; i++) {
+          var txt = String(buttons[i].textContent || '').trim().toLowerCase();
+          if (txt === 'csv' || txt === '导出 csv' || txt === 'export csv') { csvBtn = buttons[i]; break; }
+        }
+        if (csvBtn) { csvBtn.click(); done.push(uiText('Table exported as CSV', '已导出表格 CSV')); }
+      }
+    }
+    if (has(['导出图表', '下载图表', 'export chart', 'download chart', '导出 svg', '导出svg'])) {
+      var chart = dashboardPanelByType(dash, ['chart']);
+      if (chart) {
+        var chartBtn = chart.querySelector('.ag-chart-export');
+        if (chartBtn) { chartBtn.click(); done.push(uiText('Chart exported as SVG', '已导出图表 SVG')); }
+      }
+    }
+    if (has(['撤销', 'undo'])) {
+      if (vizUndo(dash)) done.push(uiText('Undone last visual action', '已撤销上一步'));
+    }
+    if (has(['重做', 'redo'])) {
+      if (vizRedo(dash)) done.push(uiText('Redone visual action', '已重做'));
+    }
+    if (has(['全屏', 'fullscreen'])) {
+      dash.classList.toggle('ag-dash-fullscreen');
+      done.push(dash.classList.contains('ag-dash-fullscreen') ? uiText('Dashboard fullscreen on', '已进入全屏') : uiText('Dashboard fullscreen off', '已退出全屏'));
+    }
+    if (has(['打开图片', '查看大图', '看大图', 'open gallery', 'view image'])) {
+      var gal = dashboardPanelByType(dash, ['image_gallery']);
+      var firstImg = gal && gal.querySelector('.ag-gallery-item');
+      if (firstImg) { firstImg.click(); done.push(uiText('Opened gallery viewer', '已打开图片查看器')); }
+    }
+    var depthMatch = /(?:深度|depth)\s*[:：]?\s*(5|6|7|8)/i.exec(raw);
+    if (depthMatch) {
+      var treePanel = dashboardPanelByType(dash, ['phylo_tree']);
+      if (treePanel && vizSetEmbedControl(treePanel, 'depth', depthMatch[1])) {
+        done.push(uiText('Tree depth set to ', '已设置树深度 ') + depthMatch[1]);
+      }
+    }
+    if (has(['圆形布局', '放射布局', 'radial layout', '切换圆形', '切换到圆形'])) {
+      var treeRadial = dashboardPanelByType(dash, ['phylo_tree']);
+      if (treeRadial && vizClickEmbedButton(treeRadial, '#mRadial, [data-layout="radial"]')) {
+        done.push(uiText('Tree layout: radial', '已切换为放射布局'));
+      }
+    }
+    if (has(['矩形布局', '正交布局', 'orthogonal layout', 'rectangular layout', '切换矩形'])) {
+      var treeOrtho = dashboardPanelByType(dash, ['phylo_tree']);
+      if (treeOrtho && vizClickEmbedButton(treeOrtho, '#mOrtho, [data-layout="orthogonal"]')) {
+        done.push(uiText('Tree layout: rectangular', '已切换为矩形布局'));
+      }
+    }
+    return done;
+  }
+  function appendVisualCommandNote(done) {
+    if (!Array.isArray(done) || !done.length) return;
+    try { toast(done.join(' · ')); } catch (e) {}
+    var note = el('div', 'ag-msg ag-msg-assistant ag-visual-command-note');
+    note.appendChild(uiLabel('div', 'ag-card-meta', 'Applied to the current dashboard: ', '已作用于当前工作台：'));
+    note.appendChild(el('div', 'ag-visual-command-list', done.join(' · ')));
+    var pane = $('messages');
+    if (pane) {
+      pane.appendChild(note);
+      pane.scrollTop = pane.scrollHeight;
+    }
+  }
+  function isVisualCommandText(text) {
+    var raw = String(text || '').trim().replace(/[。.!！?？]+$/, '').trim();
+    if (!raw || raw.length > 260) return false;
+    var parts = raw.split(/[、,，;；]+|\s+(?:and|then)\s+|和/).map(function (p) {
+      return p.trim();
+    }).filter(Boolean);
+    if (!parts.length || parts.length > 8) return false;
+    var re = /^(?:撤销|重做|undo|redo|放大地图|放大|缩小地图|缩小|重置地图|重置视图|展开(?:系统发育|进化)树|收起(?:系统发育|进化)树|展开网络|收起网络|(?:切换|换一个|换到|切换到)?(?:下一个)?(?:蛋白)?结构|下一个蛋白(?:结构)?|切换蛋白结构|把表格导出|导出表格|下载表格|导出图表|下载图表|导出\s*svg|打开图片|查看大图|看大图|全屏|(?:切换(?:为)?)?(?:圆形|放射|矩形|正交)布局|(?:深度|depth)\s*[:：]?\s*[5-8]|(?:切换(?:到)?)?(?:radial|orthogonal)\s*layout|zoom\s+in|zoom\s+out|reset\s+(?:map|view)|expand\s+(?:tree|phylogeny|network)|collapse\s+(?:tree|phylogeny|network)|(?:next|switch)\s+(?:protein|structure)|export\s+(?:table|chart)|open\s+gallery|fullscreen)$/i;
+    return parts.every(function (p) { return re.test(p); });
+  }
+  function routeVisualCommand(text) {
+    var dockOpen = !!(visualDesk && $('ag-visual-desk') && !$('ag-visual-desk').hidden);
+    if (state.visualMetrics) state.visualMetrics.commands++;
+    if (dockOpen) {
+      try {
+        if (visualDesk.handleView(text)) return {handled: true, via: 'desk'};
+        if (visualDesk.command(text)) return {handled: true, via: 'desk'};
+      } catch (e) {}
+    }
+    var dash = findActiveDashboard();
+    if (dash) {
+      var done = runVisualCommands(text);
+      if (done.length) return {handled: true, done: done, via: 'dashboard'};
+    }
+    if (!dockOpen && visualDesk) {
+      try {
+        if (visualDesk.command(text)) return {handled: true, via: 'desk'};
+      } catch (e) {}
+    }
+    return {handled: false};
+  }
+  function tryVisualCommands(text) {
+    var res = routeVisualCommand(text);
+    if (!res.handled) return false;
+    appendMessage('user', text, { attachments: [] });
+    state.lastQuestion = text;
+    state.attachments = [];
+    try { renderAttachmentQueue(); } catch (e) {}
+    if (res.via === 'dashboard') appendVisualCommandNote(res.done);
+    else {
+      try { toast(uiText('Applied to the current workspace', '已作用于当前工作台')); } catch (e) {}
+      setStatus('');
+    }
+    setStatus('');
+    return true;
+  }
   function renderPresentation(box, items) {
     if (!Array.isArray(items) || !items.length) return;
     var wrap = el('div', 'ag-cards');
@@ -3720,7 +6573,9 @@
       var card = el('div', 'ag-card');
       var type = String(it.type || 'raw');
       var snap = it.snapshot ? (' · ' + uiText('snapshot','快照') + ' ' + it.snapshot) : '';
-      if (type === 'file_summary') {
+      if (type === 'dashboard') {
+        renderDashboardCard(card, it);
+      } else if (type === 'file_summary') {
         card.classList.add('ag-tool-output');
         card._outputLabel=String(it.tool)+' · '+uiText('Upload #','附件 #')+it.attachment;
         var metrics=it.metrics || {};
@@ -3767,11 +6622,20 @@
           cols=Object.keys(labels).filter(function(k){return cols.includes(k);});
         }
         if (cols.length && rows.length) {
-          var target=card;
-          if(cardDetails(card,it,rows)){
-            card.classList.add('pv-evidence');target=el('details','ag-steps');target.append(el('summary','',uiText('Browse source table','查看来源表格')));card.append(target);
+          if (renderModuleEvidence(card, it, cols, rows)) {
+            var rawTable = el('details', 'ag-evidence-raw');
+            rawTable.appendChild(uiLabel('summary', '', 'Browse source table', '查看完整表格'));
+            rawTable.appendChild(workView(cols, rows, labels, it));
+            card.appendChild(rawTable);
+          } else {
+            var target=card;
+            if(cardDetails(card,it,rows)){
+              card.classList.add('pv-evidence');target=el('details','ag-steps');target.append(el('summary','',uiText('Browse source table','查看来源表格')));card.append(target);
+            }
+            target.append(workView(cols,rows,labels,it));
+            var ml = modulePageLinks(it, rows);
+            if (ml.length) evidenceFooter(card, ml);
           }
-          target.append(workView(cols,rows,labels,it));
         }
         else card.appendChild(uiLabel('div', 'ag-card-meta', 'No preview rows returned.', '无预览行返回。'));
         if (Array.isArray(it.notes) && it.notes.length) card.appendChild(el('div', 'ag-card-note', it.notes.join(' · ')));
@@ -3789,6 +6653,9 @@
           card.appendChild(pre);
         }
         card.appendChild(el('div', 'ag-card-meta', uiText('FASTA residues returned by get_sequence; not a generated file.','get_sequence 返回的 FASTA 序列；不是生成文件。')));
+      } else if (type === 'site_view') {
+        card.appendChild(uiLabel('div', 'ag-card-head', 'Workspace view · not evidence', '工作台入口 · 非数据证据'));
+        if (it.query) card.appendChild(el('div', 'ag-card-meta', String(it.query)));
       } else if (type === 'structure_summary') {
         card.classList.add('ag-tool-output');
         card._outputLabel = uiText('Virus structures · ', '病毒结构 · ') + String(it.name || '');
@@ -3852,6 +6719,13 @@
         if (lib) act.appendChild(lib);
         if (covLink) act.appendChild(covLink);
         if (act.childElementCount) card.appendChild(act);
+      } else if (type === 'literature') {
+        card.classList.add('ag-tool-output', 'ag-lit-card-wrap');
+        card._outputLabel = uiText('Literature · ', '文献 · ') + String(it.query || '') +
+          (it.total != null ? ' · ' + uiText('total', '总计') + ' ' + it.total : '') + snap;
+        card.appendChild(el('div', 'ag-card-head', card._outputLabel));
+        renderLiteratureCardBody(card, it);
+        if (Array.isArray(it.notes) && it.notes.length) card.appendChild(el('div', 'ag-card-note', it.notes.join(' · ')));
       } else if (type === 'profile') {
         card.classList.add('ag-tool-output');
         card._outputLabel=uiText('Virus profile · ','病毒档案 · ')+String(it.name||'');
@@ -3994,6 +6868,59 @@
         var wbLink = safeLink('/local-workbench.html', 'Local workspace');
         if (wbLink) { wbLink.className = 'ag-btn'; acts.appendChild(wbLink); }
         card.appendChild(acts);
+      } else if (type === 'local_tool_result') {
+        card.classList.add('ag-tool-output');
+        card._outputLabel = uiText('Browser-local run result · ', '浏览器本地运行结果 · ') +
+          String(it.tool_name || it.tool || '') + ' · ' + String(it.status || '');
+        card.appendChild(el('div', 'ag-card-head', card._outputLabel + snap));
+        var lres = [];
+        if (it.task_id) lres.push('job ' + it.task_id);
+        if (it.at) lres.push(String(it.at));
+        if (lres.length) card.appendChild(el('div', 'ag-card-meta', lres.join(' · ')));
+        if (it.summary && typeof it.summary === 'object') {
+          var smet = [];
+          var lcls = it.summary.classification && typeof it.summary.classification === 'object' ? it.summary.classification : null;
+          if (lcls && lcls.viral != null) smet.push(uiText('viral reads ', '病毒 reads ') + lcls.viral + (lcls.lines != null ? '/' + lcls.lines : ''));
+          if (lcls && lcls.classified != null) smet.push(uiText('classified ', '已鉴定 ') + lcls.classified);
+          if (it.summary.assembler) smet.push(uiText('assembler ', '组装器 ') + it.summary.assembler);
+          var lasm = it.summary.assembly && typeof it.summary.assembly === 'object' ? it.summary.assembly : null;
+          if (lasm) {
+            if (lasm.contigs != null) smet.push(uiText('contigs ', 'contigs ') + lasm.contigs);
+            if (lasm.total_bp != null) smet.push('bp ' + lasm.total_bp);
+            if (lasm.n50 != null) smet.push('N50 ' + lasm.n50);
+            if (lasm.longest != null) smet.push(uiText('longest ', '最长 ') + lasm.longest);
+          }
+          if (smet.length) card.appendChild(el('div', 'ag-card-meta', smet.join(' · ')));
+        }
+        var louts = Array.isArray(it.outputs) ? it.outputs : [];
+        if (louts.length) {
+          var lrows = louts.map(function (o) {
+            return {
+              file: String(o && (o.name || o.path) || ''),
+              size: o && o.size != null ? formatBytes(o.size) : '',
+              sha256: o && o.sha256 ? String(o.sha256).slice(0, 16) + '…' : ''
+            };
+          });
+          card.appendChild(smallTable(['file', 'size', 'sha256'], lrows));
+        }
+        if (it.error) card.appendChild(el('div', 'ag-card-note', uiText('Error: ', '错误：') + String(it.error)));
+        card.appendChild(el('div', 'ag-card-note', uiText(
+          "Browser-local run: files and task records stay in this browser's OPFS workspace; nothing was uploaded.",
+          '浏览器本地运行：文件与任务记录保存在本浏览器的 OPFS 工作区，不会上传服务器。')));
+        var lacts = el('div', 'ag-card-actions');
+        var askRunBtn = el('button', 'ag-btn', uiText('Ask agent to interpret', '让 Agent 解读这次结果'));
+        askRunBtn.type = 'button';
+        askRunBtn.onclick = function () {
+          if (state.busy) {
+            toast(uiText('Wait for the current response to finish.', '请等待当前回答结束。'), true);
+            return;
+          }
+          sendMessage(localResultPrompt(it), { preserveDraft: true });
+        };
+        lacts.appendChild(askRunBtn);
+        var lwb = safeLink('/local-workbench.html', uiText('Open local workspace', '打开本地工作区'));
+        if (lwb) { lwb.className = 'ag-btn'; lacts.appendChild(lwb); }
+        if (lacts.childElementCount) card.appendChild(lacts);
       } else if (type === 'review') {
         card.classList.add('ag-tool-output', 'ag-review-card');
         card._outputLabel = uiText('Data used · filters · evidence', '用到的数据 · 筛选条件 · 证据');
@@ -4060,6 +6987,11 @@
           uiText('Ambiguous or conflicting identity. Confirm species. ','名称存在歧义或冲突，请核对物种。')+(identity.candidates||[]).join(' · ');
         card.insertBefore(el('div','ag-card-meta',label),card.children[1]||null);
       }
+      if (it.tool_summary && typeof it.tool_summary === 'object') {
+        var tsBox = renderToolSummary(it.tool_summary);
+        if (tsBox) card.appendChild(tsBox);
+      }
+      if (visualDesk) visualDesk.attach(card, it);
       if (type==='table' || type==='raw' || type==='object') {
         var preview=el('details','ag-preview');
         var title=el('summary');
@@ -4381,8 +7313,243 @@
     }
     return '';
   }
-  function linkifyAnswerReferences(root, raw) {
+  // PVDP primer Pair_IDs (P00567, P012345) share the shape of UniProt
+  // accessions (P36291).  Resolve primer tokens from the turn's primer
+  // results or primer-table context so they open the primer catalog instead
+  // of an unrelated UniProt protein record.
+  function primerPairIdSet(meta) {
+    var set = {};
+    var pres = (meta && Array.isArray(meta.presentation)) ? meta.presentation : [];
+    pres.forEach(function (p) {
+      if (!p || typeof p !== 'object') return;
+      var ds = String(p.dataset || '');
+      var tool = String(p.tool || '');
+      if (ds !== 'primers.catalog' && tool !== 'search_primers') return;
+      (Array.isArray(p.rows) ? p.rows : []).forEach(function (row) {
+        if (!row || typeof row !== 'object') return;
+        var id = String(row.Pair_ID || row.pair_id || '').trim().toUpperCase();
+        if (/^P\d{5,6}$/.test(id)) set[id] = true;
+      });
+    });
+    return set;
+  }
+  function isPrimerPairToken(token) {
+    return /^P\d{5,6}$/.test(String(token || ''));
+  }
+  function primerSearchHref(token) {
+    return '/primers/search?q=' + encodeURIComponent(String(token || ''));
+  }
+  function primerLinkContext(node) {
+    var parent = node && node.parentNode;
+    if (!parent || !parent.closest) return false;
+    var table = parent.closest('table');
+    if (table) {
+      var head = table.querySelector('thead') || table.querySelector('tr');
+      var ht = head ? String(head.textContent || '') : '';
+      if (/\b(?:pair|primer|primers|forward|reverse|tm|product|amplicon)\b|5'\s*(?:→|->|to)\s*3'/i.test(ht)) return true;
+    }
+    var block = parent.closest('p, li, td, th, blockquote, dd');
+    var bt = block ? String(block.textContent || '') : '';
+    if (/\b(?:primer|primers|pcr|qpcr|amplicon)\b/i.test(bt)) return true;
+    return /\b\d+\s*bp\b/i.test(bt) && /\b(?:F|R|Fwd|Rev|Forward|Reverse)\s*[:：]/.test(bt);
+  }
+  function isExternalRefToken(token) {
+    var v = String(token || '');
+    if (/^(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})$/.test(v)) return true;
+    if (/^(?=[0-9A-Z]{4}$)(?=[0-9A-Z]*[A-Z])[0-9][0-9A-Z]{3}$/.test(v)) return true;
+    if (/^[A-Z]{1,4}_?\d{5,}(?:\.\d{1,2})?$/.test(v)) return true;
+    return false;
+  }
+  // Isolate designations ("RPV-33WO", "24QH-PoAn1", "isolate Q44429") can
+  // look like UniProt / PDB / GenBank accessions.  Do not turn them into
+  // external database links.
+  function externalRefBlocked(text, match) {
+    var start = match.index, end = start + match[0].length;
+    var before = start > 0 ? text.charAt(start - 1) : '';
+    var after = end < text.length ? text.charAt(end) : '';
+    if (/[-/]/.test(before) || /[-/]/.test(after)) return true;
+    var lead = text.slice(Math.max(0, start - 48), start);
+    return /\b(?:isolate|isolates|strain|strains|variant|variants|pathotype|pathotypes|serotype|serotypes)\s*(?:no\.?|#|name)?\s*[:：]?\s*$/i.test(lead);
+  }
+  // DOI / PMID mentions in prose open the internal literature explorer.
+  function literatureSearchHref(value) {
+    return '/literature/?search=' + encodeURIComponent(String(value || '').trim());
+  }
+  function linkifyLiteratureRefs(root, record) {
+    if (!root) return;
+    var litRe = /\b(10\.\d{4,9}\/[A-Za-z0-9._;()\/:+-]+)|\b(PMID\s*[:：]?\s*(\d{1,9}))\b/g;
+    var walker = document.createTreeWalker(root, 4, null, false);
+    var nodes = [], node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue && /10\.\d{4,9}\/|PMID/i.test(node.nodeValue)) nodes.push(node);
+    }
+    nodes.forEach(function (txt) {
+      var parent = txt.parentNode;
+      if (!parent || /^(A|PRE|SCRIPT|STYLE|BUTTON|CODE)$/.test(parent.nodeName)) return;
+      var text = txt.nodeValue, last = 0, frag = document.createDocumentFragment(), changed = false;
+      litRe.lastIndex = 0;
+      var m;
+      while ((m = litRe.exec(text))) {
+        var raw = m[0];
+        var isPmid = !!m[2];
+        var display = raw;
+        if (!isPmid) {
+          while (/[.,;:)\]]$/.test(display)) display = display.slice(0, -1);
+          if (!/^10\.\d{4,9}\/\S+$/.test(display)) continue;
+          var before = text.slice(Math.max(0, m.index - 12), m.index);
+          if (/doi\.org\/$/i.test(before)) continue;
+        }
+        var end = m.index + display.length;
+        var queryValue = isPmid ? m[3] : display;
+        var href = literatureSearchHref(queryValue);
+        changed = true;
+        if (record) record(display);
+        if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+        var a = el('a', 'ag-inline-link ag-lit-link', display);
+        a.setAttribute('translate', 'no');
+        a.href = href;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.title = isPmid ? uiText('Open PMID in PVDP literature', '在 PVDP 文献库中打开 PMID') : uiText('Open DOI in PVDP literature', '在 PVDP 文献库中打开 DOI');
+        frag.appendChild(a);
+        last = end;
+        litRe.lastIndex = end;
+      }
+      litRe.lastIndex = 0;
+      if (!changed) return;
+      if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+      parent.replaceChild(frag, txt);
+    });
+  }
+  // Collect entities referenced by the turn's structured presentations so the
+  // prose answer can link virus / host / vector names to internal records.
+  function answerEntityLinks(meta) {
+    var map = {}, entries = [];
+    function entityHref(type, name) {
+      if (type === 'virus') return '/viruspage/?q=' + encodeURIComponent(name);
+      if (type === 'host') return '/relations/?tab=host&q=' + encodeURIComponent(name);
+      if (type === 'vector') return '/relations/?tab=vector&q=' + encodeURIComponent(name);
+      return '';
+    }
+    function add(name, type, href) {
+      name = String(name == null ? '' : name).replace(/\s+/g, ' ').trim();
+      if (name.length < 4 || name.length > 120) return;
+      if (/^(?:virus|viruses|host|hosts|vector|vectors|plant|plants|unknown|none|n\/a|other|total|species)$/i.test(name)) return;
+      var key = name.toLowerCase();
+      if (map[key]) return;
+      var link = href || entityHref(type, name);
+      if (!link) return;
+      map[key] = {name: name, type: type, href: link};
+      entries.push(map[key]);
+    }
+    function addEntity(obj, fallbackType) {
+      if (!obj || typeof obj !== 'object') return;
+      var type = String(obj.type || fallbackType || '').toLowerCase();
+      if (/^(?:plant_host|host_plant|host_species|plant)$/.test(type)) type = 'host';
+      if (/^(?:virus_species|species|virusname)$/.test(type)) type = 'virus';
+      if (type !== 'virus' && type !== 'host' && type !== 'vector') return;
+      add(obj.name || obj.label || obj.value || obj.id, type, /^\/[^/]/.test(String(obj.href || '')) ? obj.href : '');
+    }
+    function scanList(list, type) {
+      (Array.isArray(list) ? list : []).forEach(function (v) {
+        if (typeof v === 'string') add(v, type);
+        else if (v && typeof v === 'object') {
+          var name = type === 'vector'
+            ? (v.vector || v.name || v.label || v.vector_name)
+            : (v.host || v.host_plant || v.name || v.label);
+          add(name, type);
+        }
+      });
+    }
+    var pres = (meta && Array.isArray(meta.presentation)) ? meta.presentation : [];
+    if (meta && Array.isArray(meta.entities)) meta.entities.forEach(function (e) { addEntity(e); });
+    pres.forEach(function (item) {
+      if (!item || typeof item !== 'object') return;
+      var type = String(item.type || '');
+      if (Array.isArray(item.entities)) item.entities.forEach(function (e) { addEntity(e); });
+      if (item.identity && typeof item.identity === 'object') {
+        var id = item.identity;
+        add(id.canonical || id.ictv_species || id.virus_name || id.common_name || id.name, 'virus');
+      }
+      if (type === 'profile' || item.tool === 'virus_profile' || item.tool === 'resolve_virus_name') {
+        add(item.name, 'virus');
+      }
+      if (type === 'literature' && Array.isArray(item.items)) {
+        item.items.forEach(function (row) {
+          if (!row || typeof row !== 'object') return;
+          add(row.virus_name, 'virus');
+          add(row.host_plant, 'host');
+          add(row.vector, 'vector');
+        });
+      }
+      if (Array.isArray(item.rows)) {
+        item.rows.forEach(function (row) {
+          if (!row || typeof row !== 'object') return;
+          Object.keys(row).forEach(function (key) {
+            var val = row[key];
+            if (typeof val !== 'string') return;
+            var kl = key.toLowerCase();
+            if (/^(?:virus|virus_name|virusname|virus_species|subject)$/.test(kl)) add(val, 'virus');
+            else if (/^(?:host|hosts|host_name|host_species|host_plant|plant_host)$/.test(kl)) add(val, 'host');
+            else if (/^(?:vector|vectors|vector_name|vector_species|transmitter)$/.test(kl)) add(val, 'vector');
+          });
+        });
+      }
+      if (item.highlights && typeof item.highlights === 'object') {
+        scanList(item.highlights.top_hosts, 'host');
+        scanList(item.highlights.hosts, 'host');
+        scanList(item.highlights.vectors, 'vector');
+      }
+    });
+    return entries;
+  }
+  function linkifyAnswerEntities(root, meta, record) {
+    var entries = answerEntityLinks(meta);
+    if (!root || !entries.length) return;
+    var byName = {};
+    entries.forEach(function (e) { byName[e.name.toLowerCase()] = e; });
+    var names = entries.map(function (e) { return e.name; })
+      .sort(function (a, b) { return b.length - a.length; })
+      .map(function (name) { return name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); });
+    if (!names.length) return;
+    var re = new RegExp('(?<![A-Za-z0-9_])(?:' + names.join('|') + ')(?![A-Za-z0-9_])', 'gi');
+    var walker = document.createTreeWalker(root, 4, null, false);
+    var nodes = [], node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue && node.nodeValue.length >= 4) nodes.push(node);
+    }
+    nodes.forEach(function (txt) {
+      var parent = txt.parentNode;
+      if (!parent || /^(A|PRE|SCRIPT|STYLE|BUTTON|CODE)$/.test(parent.nodeName)) return;
+      var text = txt.nodeValue, last = 0, frag = document.createDocumentFragment(), changed = false;
+      re.lastIndex = 0;
+      var m;
+      while ((m = re.exec(text))) {
+        var entity = byName[String(m[0] || '').toLowerCase()];
+        if (!entity) continue;
+        changed = true;
+        if (record) record(entity.name);
+        if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+        var a = el('a', 'ag-inline-link ag-entity-link', m[0]);
+        a.setAttribute('translate', 'no');
+        a.setAttribute('data-entity-type', entity.type);
+        a.href = entity.href;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.title = entity.type === 'virus' ? uiText('Open virus profile', '打开病毒档案') :
+          (entity.type === 'host' ? uiText('Open host relations', '打开宿主关系') : uiText('Open vector relations', '打开媒介关系'));
+        frag.appendChild(a);
+        last = m.index + m[0].length;
+      }
+      re.lastIndex = 0;
+      if (!changed) return;
+      if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+      parent.replaceChild(frag, txt);
+    });
+  }
+  function linkifyAnswerReferences(root, raw, meta) {
     if (!root) return [];
+    var primerIds = primerPairIdSet(meta);
     var found = [], seen = {};
     function record(token) {
       if (!token || seen[token]) return;
@@ -4398,12 +7565,15 @@
     nodes.forEach(function (txt) {
       var parent = txt.parentNode;
       if (!parent || /^(A|PRE|SCRIPT|STYLE|BUTTON|CODE)$/.test(parent.nodeName)) return;
+      var primerCtx = primerLinkContext(txt);
       var text = txt.nodeValue, last = 0, frag = document.createDocumentFragment(), changed = false;
       ANSWER_REF_RE.lastIndex = 0;
       var m;
       while ((m = ANSWER_REF_RE.exec(text))) {
         var token = m[0];
-        var href = answerRefHref(token);
+        var isPrimer = isPrimerPairToken(token) && (primerIds[token.toUpperCase()] || primerCtx);
+        if (!isPrimer && isExternalRefToken(token) && externalRefBlocked(text, m)) continue;
+        var href = isPrimer ? primerSearchHref(token) : answerRefHref(token);
         if (!href) continue;
         changed = true;
         record(token);
@@ -4413,7 +7583,7 @@
         a.href = href;
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
-        a.title = uiText('Open record / documentation', '打开记录或文档');
+        a.title = isPrimer ? uiText('Open primer record', '打开引物记录') : uiText('Open record / documentation', '打开记录或文档');
         frag.appendChild(a);
         last = ANSWER_REF_RE.lastIndex;
       }
@@ -4422,6 +7592,10 @@
       if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
       parent.replaceChild(frag, txt);
     });
+    // Link DOI/PMID mentions and structured entities (virus/host/vector) that
+    // appear in this turn's presentation metadata.
+    linkifyLiteratureRefs(root, record);
+    linkifyAnswerEntities(root, meta, record);
     // Link exact inline-code tokens such as `reference.refseqs` or `get_record`.
     root.querySelectorAll('code').forEach(function (code) {
       if (code.closest('pre')) return;
@@ -4431,7 +7605,8 @@
       var m = ANSWER_REF_RE.exec(token);
       ANSWER_REF_RE.lastIndex = 0;
       if (!m || m[0] !== token) return;
-      var href = answerRefHref(token);
+      var isPrimer = isPrimerPairToken(token) && (primerIds[token.toUpperCase()] || primerLinkContext(code));
+      var href = isPrimer ? primerSearchHref(token) : answerRefHref(token);
       if (!href) return;
       record(token);
       var a = el('a', 'ag-code-link', token);
@@ -4459,12 +7634,14 @@
       return /^(?:structure_summary|profile)$/.test(String(x.type || ''));
     });
     var wantsRaw = /\b(?:table|list|rows?|compare|comparison|download|export|panel|shortlist|dataset|api|json)\b|表|列表|表格|对比|比较|下载|导出|清单|数据集|接口/i.test(question);
-    var wantsOtherProfile = /\b(?:profile|overview|hosts?|primers?|taxonomy|symptoms?|compounds?|papers?|literature)\b|档案|概览|全部|宿主|引物|分类|症状|化合物|文献/i.test(question);
+    var wantsVisual = /\b(?:map|tree|photos?|images?|phylogen\w*)\b|地图|分布|图片|照片|进化树|系统树/i.test(question);
+    var wantsOtherProfile = /\b(?:profile|overview|hosts?|vectors?|primers?|taxonomy|symptoms?|diseases?|compounds?|papers?|literature|photos?|control|regulatory|sequences?)\b|档案|概览|全部|宿主|媒介|引物|分类|症状|病害|化合物|文献|照片|防控|监管|序列/i.test(question);
     var seen = {};
     return list.filter(function (it) {
       var tool = String(it.tool || '');
       var ds = String(it.dataset || '');
       var type = String(it.type || '');
+      if (type === 'dashboard') return true;
       // Internal lookup/discovery calls are technical scaffolding, not answer
       // content. Keep them only when the user explicitly asked about names,
       // taxonomy, catalog or suggestions.
@@ -4478,20 +7655,73 @@
       if (type === 'object' && hasStructSummary && !wantsRaw) return false;
       // When a compact summary card exists, do not dump raw probe tables at
       // the top unless the user explicitly asked for a table/list/comparison.
-      if (type === 'table' && hasStructSummary && !wantsRaw) return false;
+      if (type === 'table' && hasStructSummary && !wantsRaw && !wantsOtherProfile && !wantsVisual && ds !== 'phylo.molecular') return false;
       // For a structure-specific question, the structure summary replaces the
       // generic whole-virus profile card.
       if (type === 'profile' && hasStructSummary && !wantsOtherProfile) return false;
       // Deduplicate repeated tool cards by identity (not by step); repeated
       // probes of the same dataset should collapse to one card.
       var key = [type, tool, ds, String(it.name || ''), String(it.snapshot || '')].join('|');
+      if (ds === 'phylo.molecular' && it.rows && it.rows[0]) key += '|' + it.rows[0].family;
       if (seen[key]) return false;
       seen[key] = true;
       return true;
     });
   }
+  function guideHref(profile) {
+    var slug = profile && profile.page_guide && profile.page_guide.slug;
+    return typeof slug === 'string' && /^[a-z0-9][a-z0-9-]{0,159}$/.test(slug)
+      ? '/viruspage/?v=' + slug + '#ai' : '';
+  }
+  function profilePageHref(profile) {
+    if (!profile || typeof profile !== 'object') return '';
+    var ident = (profile.identity && typeof profile.identity === 'object') ? profile.identity : {};
+    var vid = String(ident.virus_id || '').trim();
+    var name = String(ident.common_name || profile.name || '').trim();
+    if (vid) return '/viruspage/?q=' + encodeURIComponent(vid);
+    if (name) return '/viruspage/?q=' + encodeURIComponent(name);
+    return '';
+  }
+  function presentationSourceHref(it, type, tool, profileHref) {
+    if ((tool === 'virus_profile' || type === 'profile') && profileHref) return profileHref;
+    if (type === 'local_tool') {
+      var lu = String((it && it.launch_url) || '').trim();
+      if (lu && (lu.charAt(0) === '/' || /^https?:\/\//i.test(lu))) return lu;
+      var localPages = {sdt: '/tools/sdt/', phylo: '/tools/phylo/', consensus: '/tools/wasm-consensus/',
+                        virus_assembly: '/tools/virus-assembly/', virus_extract: '/tools/virus-extract/',
+                        walrus: '/tools/walrus/', docking: '/docking/'};
+      if (localPages[tool]) return localPages[tool];
+    }
+    if (type === 'local_tool_result') return '/local-workbench.html';
+    if (type === 'structure_summary' || tool === 'get_structures') return '/structures3d/';
+    if (type === 'site_view') {
+      var viewUrl = String((it && it.url) || '').trim();
+      if (viewUrl && (viewUrl.charAt(0) === '/' || /^https?:\/\//i.test(viewUrl))) return viewUrl;
+    }
+    if (type === 'submission' || tool === 'build_ncbi_submission') return '/ncbisub/';
+    if (type === 'task') return '/task-center/';
+    if (type === 'similarity') return '/taxablast/';
+    var toolPages = {
+      search_primers: '/primers/search',
+      search_diseases: '/diseases/',
+      get_control_measures: '/control/',
+      get_sequence: '/full/sequences.html',
+      docking_catalog: '/docking/',
+      knowledge_query: '/knowledge/',
+      knowledge_search: '/knowledge/',
+      literature_fulltext: '/literature/',
+      design_primers: '/primers/design',
+      classify_contigs: '/identify/',
+      submit_analysis: '/analyze/',
+      submit_task: '/analyze/',
+      find_viruses_with_structures: '/structures3d/'
+    };
+    if (toolPages[tool]) return toolPages[tool];
+    return answerRefHref(tool) || ('/help/mcp.html#tool-' + encodeURIComponent(tool));
+  }
   function answerSourceEntries(meta) {
     var out = [], seen = {};
+    var profileHref = profilePageHref(profileFromMeta(meta));
     function add(label, href, note, key) {
       var k = key || label;
       if (!label || !href || seen[k]) return;
@@ -4503,6 +7733,22 @@
       if (!it || typeof it !== 'object') return;
       var type = String(it.type || '');
       if (type === 'review' || type === 'error' || type === 'raw') return;
+      var guideUrl = type === 'profile' && guideHref(it);
+      if (guideUrl) {
+        var version = it.page_guide.data_version;
+        add(uiText('AI Summary', 'AI 综述'), guideUrl,
+            version ? uiText('Guide edition ', '导读数据版本 ') + version : '', guideUrl);
+      }
+      if (type === 'dashboard') {
+        var dsnap = it.snapshot ? (uiText('snapshot ', '快照 ') + it.snapshot) : '';
+        (Array.isArray(it.sources) ? it.sources : []).forEach(function (dsName) {
+          var dsv = String(dsName || '');
+          if (!dsv) return;
+          add(dsv, answerRefHref(dsv) || ('/help/api.html#dataset-' + encodeURIComponent(dsv).replace(/%2E/g, '.')),
+            ['site_visual_dashboard', dsnap].filter(Boolean).join(' · '), 'd:' + dsv);
+        });
+        return;
+      }
       var ds = String(it.dataset || '');
       var tool = String(it.tool || '');
       var snap = it.snapshot ? (uiText('snapshot ', '快照 ') + it.snapshot) : '';
@@ -4511,7 +7757,10 @@
         var note = [tool && tool !== ds ? tool : '', it.source || '', snap].filter(Boolean).join(' · ');
         add(ds, href, note, 'd:' + ds);
       } else if (tool) {
-        var thref = answerRefHref(tool) || ('/help/mcp.html#tool-' + encodeURIComponent(tool));
+        // Tool-only presentations (profile, local WASM tool, task, structures,
+        // submission, ...) link to their real PVDP page; help docs are only
+        // the fallback when no page exists.
+        var thref = presentationSourceHref(it, type, tool, type === 'profile' ? profilePageHref(it) : profileHref);
         add(tool, thref, [it.source || '', snap].filter(Boolean).join(' · '), 't:' + tool);
       }
     });
@@ -4543,17 +7792,19 @@
     var hl = (profile.highlights && typeof profile.highlights === 'object') ? profile.highlights : {};
     var out = [];
     function add(label, href) { if (href) out.push([label, href]); }
-    add(uiText('Virus profile', '病毒档案'), vid ? ('/viruspage/?q=' + encodeURIComponent(vid)) : ('/viruspage/?q=' + q));
+    add(uiText('Virus profile', '病毒档案'), profilePageHref(profile) || ('/viruspage/?q=' + encodeURIComponent(vid || name)));
     add(uiText('Hosts & vectors', '宿主与媒介'), '/relations/?tab=virus&q=' + q);
     add(uiText('Triplets', '三元组'), '/relations/?tab=triplet&q=' + q);
-    add(uiText('Primers', '引物'), hl.primers_link || ('/primers/?q=' + q));
+    var primersLink = String(hl.primers_link || '').trim();
+    if (primersLink.indexOf('/primers/?') === 0) primersLink = '/primers/search?' + primersLink.slice('/primers/?'.length);
+    add(uiText('Primers', '引物'), primersLink || ('/primers/search?q=' + q));
     add(uiText('Structures', '结构'), '/structures3d/');
     add(uiText('Photos', '症状照片'), '/photos/?q=' + q);
     add(uiText('Diseases', '病害与症状'), '/diseases/?virus=' + q);
     add(uiText('Control', '防控'), '/control/?virus=' + q);
     add(uiText('Sequences', '序列'), '/full/sequences.html?q=' + q);
     add(uiText('Reference', '参考序列'), '/reference/?q=' + q);
-    add(uiText('Literature', '文献'), '/literature/?q=' + q);
+    add(uiText('Literature', '文献'), '/literature/?search=' + q);
     add(uiText('Knowledge', '知识库'), hl.knowledge_link || ('/knowledge/?aq=' + q));
     return out;
   }
@@ -4591,6 +7842,440 @@
       box.appendChild(links);
     }
   }
+  // ------------------------------------------- ZCode-like process timeline
+  var PROCESS_ICON_PATHS = {
+    brain: '<path d="M12 5.2a2.8 2.8 0 0 0-2.8 2.8v.2A2.8 2.8 0 0 0 6.7 11a2.8 2.8 0 0 0-.8 5.4A3.2 3.2 0 0 0 9.1 20H12V5.2Z"/><path d="M12 5.2a2.8 2.8 0 0 1 2.8 2.8v.2a2.8 2.8 0 0 1 2.5 2.8 2.8 2.8 0 0 1 .8 5.4A3.2 3.2 0 0 1 14.9 20H12V5.2Z"/><path d="M9.2 9.5h1.8M14.8 9.5h-1.8M9.2 13.5h1.8M14.8 13.5h-1.8"/>',
+    plug: '<path d="M9 2v5M15 2v5M7 7h10v3a5 5 0 0 1-5 5 5 5 0 0 1-5-5V7ZM12 15v7"/>',
+    chevron: '<path d="m9 18 6-6-6-6"/>',
+    check: '<path d="m5 12 4 4 10-10"/>',
+    cross: '<path d="M6 6l12 12M18 6 6 18"/>',
+    terminal: '<path d="m5 7 5 5-5 5M13 17h6"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>'
+  };
+  function processSvg(kind) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      (PROCESS_ICON_PATHS[kind] || PROCESS_ICON_PATHS.plug) + '</svg>';
+  }
+  function processIcon(kind, cls) {
+    var node = el('span', 'ag-process-icon' + (cls ? ' ' + cls : ''));
+    node.innerHTML = processSvg(kind);
+    return node;
+  }
+  function processSpinner() {
+    var node = el('span', 'ag-process-spinner');
+    node.setAttribute('aria-hidden', 'true');
+    return node;
+  }
+  function processChevron() {
+    var node = el('span', 'ag-process-chevron');
+    node.innerHTML = processSvg('chevron');
+    return node;
+  }
+  function formatProcessDuration(ms) {
+    var n = Math.max(0, Number(ms) || 0);
+    if (n < 1000) return uiText(Math.round(n) + ' ms', Math.round(n) + ' 毫秒');
+    var sec = n / 1000;
+    if (sec < 10) {
+      var one = Math.round(sec * 10) / 10;
+      return uiText(one + 's', one + ' 秒');
+    }
+    if (sec < 60) return uiText(Math.round(sec) + 's', Math.round(sec) + ' 秒');
+    var m = Math.floor(sec / 60), rem = Math.round(sec % 60);
+    return uiText(m + 'm ' + rem + 's', m + ' 分 ' + rem + ' 秒');
+  }
+  function processThinkingMeta(ms) {
+    return uiText('for ', '持续了 ') + formatProcessDuration(ms);
+  }
+  function processDurationValue(value) {
+    if (value == null || value === '') return null;
+    var n = Number(value);
+    return (isFinite(n) && n >= 0) ? n : null;
+  }
+  function processQuerySummary(query) {
+    if (!query || typeof query !== 'object') return '';
+    var keys = ['dataset', 'name', 'q', 'query', 'disease', 'gene', 'accession', 'accessions',
+      'compare', 'module', 'method', 'tool', 'task', 'keys', 'group_by', 'filters', 'source'];
+    var parts = [];
+    for (var i = 0; i < keys.length && parts.length < 3; i++) {
+      var k = keys[i];
+      if (!Object.prototype.hasOwnProperty.call(query, k)) continue;
+      var v = query[k];
+      if (v == null || v === '') continue;
+      var text = typeof v === 'string' ? v : (Array.isArray(v) ? v.join(', ') :
+        (typeof v === 'object' ? JSON.stringify(v) : String(v)));
+      text = String(text).replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+      if (text.length > 72) text = text.slice(0, 71) + '…';
+      parts.push(text);
+    }
+    if (!parts.length) {
+      var extraKeys = Object.keys(query).slice(0, 2);
+      extraKeys.forEach(function (ek) {
+        var ev = query[ek];
+        if (ev == null || ev === '') return;
+        var txt = typeof ev === 'string' ? ev : (Array.isArray(ev) ? ev.join(', ') : JSON.stringify(ev));
+        txt = String(txt).replace(/\s+/g, ' ').trim();
+        if (txt.length > 52) txt = txt.slice(0, 51) + '…';
+        if (txt) parts.push(txt);
+      });
+    }
+    return parts.join(' · ');
+  }
+  function processToolLabel(item) {
+    var tool = String(item && item.tool || 'tool');
+    var q = processQuerySummary(item && item.query);
+    var st = String(item && item.status || 'running');
+    var verb;
+    if (st === 'err') verb = uiText('Failed:', '失败：');
+    else if (st === 'pending') verb = uiText('Awaiting confirmation:', '等待确认：');
+    else if (st === 'running') verb = uiText('Running', '正在执行');
+    else verb = uiText('Ran', '已执行');
+    return verb + ' ' + tool + (q ? ' · ' + q : '');
+  }
+  function renderProcessThinking(entry, live) {
+    var det = el('details', 'ag-pstep ag-pthink');
+    var sum = el('summary', 'ag-pstep-summary');
+    sum.appendChild(processIcon('brain'));
+    sum.appendChild(el('span', 'ag-pstep-label', uiText('Thought', '思考')));
+    var meta = el('span', 'ag-pstep-meta', '');
+    if (entry.duration_ms != null) meta.textContent = processThinkingMeta(entry.duration_ms);
+    else if (live) meta.textContent = '…';
+    sum.appendChild(meta);
+    sum.appendChild(processChevron());
+    det.appendChild(sum);
+    det.appendChild(el('div', 'ag-pstep-body ag-pthink-text', String(entry.text || '')));
+    return det;
+  }
+  function renderToolSummary(summary) {
+    if (!summary || typeof summary !== 'object') return null;
+    var fields = [
+      ['purpose', 'Purpose', '用途'],
+      ['input', 'Input', '输入'],
+      ['output', 'Output', '输出'],
+      ['interpretation', 'Reading', '解读']
+    ];
+    var present = fields.filter(function (item) {
+      return summary[item[0]] != null && String(summary[item[0]]).trim();
+    });
+    if (!present.length) return null;
+    var box = el('div', 'ag-tool-summary');
+    box.appendChild(uiLabel('div', 'ag-tool-summary-title', 'AI tool note', 'AI 工具解读'));
+    present.forEach(function (item) {
+      var row = el('div', 'ag-tool-summary-row');
+      row.appendChild(uiLabel('span', 'ag-tool-summary-k', item[1], item[2]));
+      row.appendChild(el('span', 'ag-tool-summary-v', String(summary[item[0]])));
+      box.appendChild(row);
+    });
+    var bits = [];
+    if (summary.generated_by) bits.push(String(summary.generated_by));
+    if (summary.is_error) bits.push(uiText('tool error', '工具报错'));
+    if (bits.length) box.appendChild(el('div', 'ag-card-meta ag-tool-summary-meta', bits.join(' · ')));
+    return box;
+  }
+  function renderProcessTool(entry, live) {
+    var st = String(entry.status || 'running');
+    var det = el('details', 'ag-pstep ag-ptool ag-tool-card ' + st);
+    var sum = el('summary', 'ag-pstep-summary');
+    sum.appendChild(processIcon('plug'));
+    sum.appendChild(el('span', 'ag-pstep-label', processToolLabel(entry)));
+    if (entry.summary && typeof entry.summary === 'object') {
+      sum.appendChild(el('span', 'ag-tool-ai-flag', uiText('AI note', 'AI 解读')));
+    }
+    var meta = el('span', 'ag-pstep-meta', '');
+    if (entry.duration_ms != null) meta.textContent = formatProcessDuration(entry.duration_ms);
+    else if (st === 'running') meta.textContent = '…';
+    sum.appendChild(meta);
+    sum.appendChild(processChevron());
+    det.appendChild(sum);
+    var bodyText = entry.body ? summarizeToolBody(entry.body) : '';
+    var body = el('div', 'ag-pstep-body ag-ptool-body body', bodyText);
+    if (!bodyText) body.hidden = true;
+    det.appendChild(body);
+    var summaryBox = renderToolSummary(entry.summary);
+    if (summaryBox) det.appendChild(summaryBox);
+    return det;
+  }
+  function createProcessPanel(entries, opts) {
+    opts = opts || {};
+    var live = !!opts.live;
+    var root = el('details', 'ag-process ag-steps' + (live ? ' is-live' : ' ag-thinking'));
+    if (live) root.open = true;
+    var sum = el('summary', 'ag-process-summary');
+    sum.appendChild(el('span', 'ag-process-total',
+      opts.totalText || (live ? uiText('Thinking & tool calls', '思考与工具调用') : '')));
+    if (live) {
+      // Keep the live status row inside the summary so the title, tool count,
+      // elapsed time and status stay visible even if the user collapses the
+      // timeline while a turn is still running.
+      var status = el('span', 'ag-process-live');
+      status.setAttribute('role', 'status');
+      status.appendChild(processSpinner());
+      status.appendChild(el('span', 'ag-process-live-label', uiText('Working', '工作中')));
+      status.appendChild(el('span', 'ag-process-elapsed', '…'));
+      sum.appendChild(status);
+    }
+    sum.appendChild(processChevron());
+    root.appendChild(sum);
+    var body = el('div', 'ag-process-body');
+    var counts = el('div', 'ag-process-counts');
+    counts.hidden = true;
+    body.appendChild(counts);
+    var timeline = el('div', 'ag-process-timeline');
+    body.appendChild(timeline);
+    if (live) {
+      // Live entries are appended to the timeline while the answer streams.
+    } else {
+      var toolsCount = 0, thinkCount = 0, thinkMs = 0;
+      (entries || []).forEach(function (entry) {
+        if (!entry) return;
+        if (entry.kind === 'thinking') {
+          thinkCount++;
+          if (entry.duration_ms != null) thinkMs += entry.duration_ms;
+        } else if (entry.kind === 'tool') {
+          toolsCount++;
+        }
+      });
+      if (toolsCount || thinkCount) {
+        counts.hidden = false;
+        var bits = [];
+        if (toolsCount) bits.push(uiText(toolsCount + (toolsCount === 1 ? ' tool called' : ' tools called'),
+          '已调用 ' + toolsCount + ' 个工具'));
+        if (thinkCount) {
+          bits.push(thinkMs > 0 ? uiText('thought ' + formatProcessDuration(thinkMs),
+            '思考 ' + formatProcessDuration(thinkMs))
+            : uiText(thinkCount === 1 ? '1 thought' : thinkCount + ' thoughts', '思考 ' + thinkCount + ' 段'));
+        }
+        counts.appendChild(processIcon('terminal'));
+        counts.appendChild(el('span', '', bits.join(' · ')));
+      }
+      (entries || []).forEach(function (entry) {
+        if (!entry) return;
+        timeline.appendChild(entry.kind === 'thinking'
+          ? renderProcessThinking(entry, false) : renderProcessTool(entry, false));
+      });
+    }
+    root.appendChild(body);
+    return root;
+  }
+  function processEntriesFromMeta(meta) {
+    meta = meta || {};
+    var entries = [], seq = 0;
+    function add(entry) { entry._seq = seq++; entries.push(entry); }
+    var segs = Array.isArray(meta.thinking_segments)
+      ? meta.thinking_segments.filter(function (seg) {
+          return seg && typeof seg === 'object' && String(seg.text || '').trim();
+        }) : [];
+    var steps = Array.isArray(meta.steps)
+      ? meta.steps.filter(function (step) { return step && typeof step === 'object' && step.tool; }) : [];
+    var liveTools = Array.isArray(meta.live_tools)
+      ? meta.live_tools.filter(function (step) { return step && typeof step === 'object' && step.tool; }) : [];
+    var savedTimeline = Array.isArray(meta.process_timeline) ? meta.process_timeline : [];
+    if (!segs.length && !steps.length && !liveTools.length && savedTimeline.length) {
+      savedTimeline.forEach(function (raw) {
+        if (!raw || typeof raw !== 'object') return;
+        if (raw.kind === 'thinking' && String(raw.text || '').trim()) {
+          add({kind: 'thinking', step: Number(raw.step) || 0, text: String(raw.text),
+            duration_ms: processDurationValue(raw.duration_ms)});
+        } else if (raw.kind === 'tool' && raw.tool) {
+          add({kind: 'tool', step: Number(raw.step) || 0, tool: String(raw.tool),
+            status: String(raw.status || 'ok'), duration_ms: processDurationValue(raw.duration_ms),
+            query: raw.query && typeof raw.query === 'object' ? raw.query : {}, body: String(raw.body || '')});
+        }
+      });
+    } else {
+      if (segs.length) {
+        segs.forEach(function (seg) {
+          add({kind: 'thinking', step: Number(seg.step) || 0, text: String(seg.text || ''),
+            duration_ms: processDurationValue(seg.duration_ms)});
+        });
+      } else if (meta.thinking && String(meta.thinking).trim()) {
+        add({kind: 'thinking', step: 0, text: String(meta.thinking), duration_ms: null});
+      }
+      var toolSrc = steps.length ? steps : liveTools;
+      toolSrc.forEach(function (step) {
+        if (steps.length) {
+          add({kind: 'tool', step: Number(step.step) || 0, tool: String(step.tool || ''),
+            status: step.is_error ? 'err' : 'ok', duration_ms: processDurationValue(step.elapsed_ms),
+            query: step.query && typeof step.query === 'object' ? step.query : {},
+            body: String(step.result_preview || ''),
+            summary: step.tool_summary && typeof step.tool_summary === 'object' ? step.tool_summary : null});
+        } else {
+          add({kind: 'tool', step: Number(step.step) || 0, tool: String(step.tool || ''),
+            status: String(step.status || 'ok'), duration_ms: processDurationValue(step.elapsed_ms),
+            query: step.query && typeof step.query === 'object' ? step.query : {},
+            body: String(step.body || '')});
+        }
+      });
+    }
+    entries.sort(function (a, b) {
+      if (a.step !== b.step) return a.step - b.step;
+      return a._seq - b._seq;
+    });
+    return entries;
+  }
+  function renderProcessPanel(meta) {
+    var entries = processEntriesFromMeta(meta);
+    if (!entries.length) return null;
+    var totalMs = null;
+    if (meta && meta.elapsed_seconds != null && meta.elapsed_seconds !== '') {
+      totalMs = processDurationValue(Number(meta.elapsed_seconds) * 1000);
+    }
+    if (totalMs == null) {
+      var sum = 0, any = false;
+      entries.forEach(function (entry) {
+        if (entry.duration_ms != null) { sum += entry.duration_ms; any = true; }
+      });
+      totalMs = any ? sum : null;
+    }
+    var totalText = (totalMs != null && totalMs > 0)
+      ? uiText('Worked for ', '已工作 ') + formatProcessDuration(totalMs)
+      : uiText('Process', '处理过程');
+    return createProcessPanel(entries, {live: false, totalText: totalText});
+  }
+  function renderAiSummary(box, summary) {
+    if (!summary || typeof summary !== 'object') return;
+    var fields = [
+      ['background', 'Background', '背景'],
+      ['input', 'Input', '输入'],
+      ['method', 'Method', '方法'],
+      ['output', 'Output', '输出'],
+      ['discussion', 'Discussion', '讨论结果'],
+      ['limitations', 'Limitations', '局限性']
+    ];
+    var present = fields.filter(function (item) {
+      return summary[item[0]] != null && String(summary[item[0]]).trim();
+    });
+    if (!present.length) return;
+    var details = el('details', 'ag-ai-summary');
+    details.open = true;
+    details.appendChild(uiLabel('summary', '', 'AI Summary', 'AI 总结'));
+    var body = el('div', 'ag-ai-summary-body');
+    present.forEach(function (item) {
+      var section = el('section', 'ag-ai-summary-section');
+      section.appendChild(uiLabel('h4', 'ag-ai-summary-label', item[1], item[2]));
+      section.appendChild(el('div', 'ag-ai-summary-text', String(summary[item[0]])));
+      body.appendChild(section);
+    });
+    var metaBits = [];
+    if (summary.generated_by) metaBits.push(String(summary.generated_by));
+    if (summary.confidence) metaBits.push(uiText('confidence: ', '置信度：') + String(summary.confidence));
+    if (metaBits.length) body.appendChild(el('div', 'ag-card-meta ag-ai-summary-meta', metaBits.join(' · ')));
+    details.appendChild(body);
+    box.appendChild(details);
+  }
+  function renderClosingSummary(box, summary, content) {
+    var text = String(summary == null ? '' : summary).replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    var answerFlat = String(content == null ? '' : content).replace(/\s+/g, ' ').trim();
+    if (answerFlat && text === answerFlat) return; // identical to the answer: no duplicate
+    var details = el('details', 'ag-closing-summary');
+    details.appendChild(uiLabel('summary', '', 'Closing summary', '结论摘要'));
+    details.appendChild(el('div', 'ag-closing-summary-text', text));
+    box.appendChild(details);
+  }
+  // ------------------------------------------------ user feedback -> tool health
+  var FEEDBACK_REASONS = [
+    ['wrong_answer', 'Wrong answer', '答案错误'],
+    ['missing_evidence', 'Missing evidence', '证据不足'],
+    ['citation_issue', 'Citation issue', '引用问题'],
+    ['tool_error', 'Tool error', '工具出错'],
+    ['outdated', 'Outdated data', '数据过时'],
+    ['confusing', 'Confusing', '表述混乱'],
+    ['other', 'Other', '其他']
+  ];
+  function feedbackTools(meta) {
+    var out = [];
+    var steps = Array.isArray(meta && meta.steps) ? meta.steps : [];
+    steps.forEach(function (st) {
+      var name = st && (st.tool || st.name);
+      if (!name || name === 'todo_write' || name === 'tool_search') return;
+      if (out.indexOf(name) < 0 && out.length < 12) out.push(name);
+    });
+    return out;
+  }
+  function applyFeedbackState(root, rating) {
+    if (!root) return;
+    if (rating && typeof rating === 'object') rating = rating.rating;
+    var wrap = (root.classList && root.classList.contains('ag-feedback'))
+      ? root : (root.querySelector ? root.querySelector('.ag-feedback') : null);
+    if (!wrap) return;
+    wrap.dataset.rating = rating || '';
+    var up = wrap.querySelector('.ag-fb-up');
+    var down = wrap.querySelector('.ag-fb-down');
+    if (up) { up.classList.toggle('active', rating === 'up'); up.setAttribute('aria-pressed', rating === 'up' ? 'true' : 'false'); }
+    if (down) { down.classList.toggle('active', rating === 'down'); down.setAttribute('aria-pressed', rating === 'down' ? 'true' : 'false'); }
+    var reasons = wrap.querySelector('.ag-fb-reasons');
+    if (reasons && rating) reasons.hidden = true;
+  }
+  function renderFeedbackControls(actions, box, meta) {
+    if (!actions) return;
+    var wrap = el('span', 'ag-feedback');
+    wrap.dataset.rating = '';
+    var note = el('span', 'ag-fb-note');
+    function submit(rating, reason) {
+      if (wrap.dataset.pending === '1') return;
+      var body = {
+        rating: rating,
+        reason: reason || (rating === 'up' ? 'helpful' : 'other'),
+        source: 'web',
+        conversation_id: meta.conversation_id || '',
+        message_id: meta.assistant_message_id != null ? meta.assistant_message_id : null,
+        request_id: meta.request_id || '',
+        tools: feedbackTools(meta)
+      };
+      wrap.dataset.pending = '1';
+      api('/api/agent/feedback', { method: 'POST', body: body }).then(function (res) {
+        delete wrap.dataset.pending;
+        meta.feedback = { rating: rating, reason: body.reason };
+        applyFeedbackState(wrap, rating);
+        note.classList.remove('ag-fb-error');
+        var tools = (res && Array.isArray(res.tools)) ? res.tools : [];
+        note.textContent = tools.length
+          ? uiText('Thanks — linked to: ', '感谢反馈，已关联工具：') + tools.slice(0, 4).join(', ')
+          : uiText('Thanks — your feedback tunes tool selection.', '感谢反馈，已用于优化工具选择。');
+      }).catch(function (err) {
+        delete wrap.dataset.pending;
+        note.classList.add('ag-fb-error');
+        note.textContent = (err && err.message) ? err.message : uiText('Feedback failed', '反馈失败');
+      });
+    }
+    var up = el('button', 'ag-btn ag-fb-btn ag-fb-up');
+    up.type = 'button';
+    up.textContent = uiText('👍 Helpful', '👍 有帮助');
+    up.title = uiText('This answer was correct and useful', '这条回答正确且有帮助');
+    up.onclick = function () { submit('up', 'helpful'); };
+    var down = el('button', 'ag-btn ag-fb-btn ag-fb-down');
+    down.type = 'button';
+    down.textContent = uiText('👎 Not helpful', '👎 没帮助');
+    down.title = uiText('Tell us what went wrong — the tools used are re-ranked', '告诉我们哪里不对——会自动调整所用工具的排序');
+    var reasons = el('span', 'ag-fb-reasons');
+    reasons.hidden = true;
+    FEEDBACK_REASONS.forEach(function (item) {
+      var chip = el('button', 'ag-fb-chip', uiText(item[1], item[2]));
+      chip.type = 'button';
+      chip.dataset.reason = item[0];
+      chip.onclick = function () { submit('down', item[0]); };
+      reasons.appendChild(chip);
+    });
+    down.onclick = function () { reasons.hidden = !reasons.hidden; };
+    wrap.appendChild(up);
+    wrap.appendChild(down);
+    wrap.appendChild(note);
+    wrap.appendChild(reasons);
+    actions.appendChild(wrap);
+    if (meta.feedback && meta.feedback.rating) applyFeedbackState(wrap, meta.feedback.rating);
+  }
+  async function loadConversationFeedback(conversationId) {
+    if (!conversationId) return;
+    try {
+      var data = await api('/api/agent/feedback?conversation_id=' + encodeURIComponent(conversationId));
+      var items = (data && data.items) || {};
+      Object.keys(items).forEach(function (mid) {
+        var nodes = document.querySelectorAll('#messages [data-mid="' + String(mid) + '"]');
+        Array.prototype.forEach.call(nodes, function (node) { applyFeedbackState(node, items[mid]); });
+      });
+    } catch (_) { /* feedback state is optional */ }
+  }
   function renderAssistantBody(box, content, meta) {
     meta = meta || {};
     var md = el('div', 'ag-md');
@@ -4604,31 +8289,31 @@
       }
       linkCitationMarkers(md, citeItems);
     }
-    var tools = Array.isArray(meta.live_tools) ? meta.live_tools : [];
-    if (!tools.length && Array.isArray(meta.steps)) {
-      tools = meta.steps.filter(Boolean).map(function (s) {
-        return {tool: s.tool, status: s.is_error ? 'err' : 'ok', body: s.result_preview};
-      });
-    }
-    if (meta.thinking || tools.length) {
-      var th = el('details', 'ag-steps ag-thinking');
-      var thSummary = el('summary');
-      if (meta.thinking && tools.length) {
-        thSummary.append(uiLabel('span', '', 'Thinking & tool calls', '思考与工具调用'),
-          el('span', 'ag-count', ' (' + tools.length + ')'));
-      } else if (meta.thinking) {
-        thSummary.append(uiLabel('span', '', 'Thinking', '思考过程'));
-      } else {
-        thSummary.append(uiLabel('span', '', 'Tool calls', '工具调用'),
-          el('span', 'ag-count', ' (' + tools.length + ')'));
-      }
-      th.appendChild(thSummary);
-      if (meta.thinking) th.appendChild(el('div', 'ag-process-text', String(meta.thinking).slice(0, 12000)));
-      if (tools.length) renderLiveTools(th, tools);
-      box.appendChild(th);
-    }
+    var processPanel = renderProcessPanel(meta);
+    if (processPanel) box.appendChild(processPanel);
     box.appendChild(md);
-    linkifyAnswerReferences(md, String(content || ''));
+    if (content) {
+      var actions = el('div', 'ag-card-actions ag-answer-actions');
+      var copy = el('button', 'ag-btn', uiText('Copy answer', '复制回答'));
+      copy.type = 'button';
+      copy.setAttribute('aria-label', uiText('Copy answer', '复制回答'));
+      copy.onclick = async function () {
+        try {
+          await navigator.clipboard.writeText(String(content));
+          copy.textContent = uiText('Copied', '已复制');
+          setTimeout(function () { copy.textContent = uiText('Copy answer', '复制回答'); }, 1600);
+        } catch (_) {
+          toast(uiText('Copy failed — select the answer manually.', '复制失败，请手动选择回答内容。'), true);
+        }
+      };
+      actions.appendChild(copy);
+      renderFeedbackControls(actions, box, meta);
+      box.appendChild(actions);
+    }
+    linkifyAnswerReferences(md, String(content || ''), meta);
+    renderClosingSummary(box, meta.closing_summary, content);
+    renderAiSummary(box, meta.ai_summary);
+    renderSuggestedQueries(box, meta.suggested_queries || []);
     showVerificationBanner(box, meta);
     renderAnswerSources(box, meta);
     var scope = meta.evidence_scope;
@@ -4638,8 +8323,21 @@
     showDeepAnalysis(box, meta.deep_analysis);
 
     var cards = presentationForAnswer(meta.presentation || [], meta);
-    var showCards = cards.length > 0;
-    if (showCards) renderPresentation(box, cards);
+    if (cards.length && Array.isArray(meta.steps) && meta.steps.length) {
+      // Each data card produced by a tool inherits that step's AI tool note.
+      var toolNotesByStep = {};
+      meta.steps.forEach(function (st) {
+        if (st && st.step != null && st.tool_summary && typeof st.tool_summary === 'object') {
+          toolNotesByStep[Number(st.step)] = st.tool_summary;
+        }
+      });
+      cards = cards.map(function (c) {
+        if (!c || c.tool_summary || c.step == null) return c;
+        var note = toolNotesByStep[Number(c.step)];
+        if (!note) return c;
+        return Object.assign({}, c, { tool_summary: note });
+      });
+    }
 
     // Everything technical lives behind one disclosure so the default view is
     // simply: question -> thinking (collapsed) -> answer -> one Details bar.
@@ -4684,13 +8382,18 @@
     showVerification(detailBody, meta.verification, meta.verification_revised);
     showEvidenceTrace(detailBody, meta);
     solutionActionRow(detailBody, meta);
-    if (!showCards && cards.length) {
+    if (cards.length) {
       var cardWrap = el('details', 'ag-steps ag-data-cards');
       var cardSummary = el('summary');
       cardSummary.append(uiLabel('span', '', 'Data tables', '数据表'), el('span', 'ag-count', ' (' + cards.length + ')'));
       cardWrap.appendChild(cardSummary);
       renderPresentation(cardWrap, cards);
-      detailBody.appendChild(cardWrap);
+      if (visualDesk) visualDesk.shortcuts(box, cardWrap);
+      // A requested dashboard is the answer. Keep only supporting data behind Details.
+      var dashboards = cardWrap.querySelectorAll('.ag-dashboard');
+      dashboards.forEach(function (dash) { box.appendChild(dash); });
+      if (dashboards.length) cardSummary.lastChild.textContent = ' (' + (cards.length - dashboards.length) + ')';
+      if (cards.length > dashboards.length) detailBody.appendChild(cardWrap);
     }
     checkAnswerIds(detailBody, box._resultText, meta.presentation);
     reviewCounts(detailBody, box._resultText, meta.presentation);
@@ -4713,34 +8416,50 @@
     if (meta.meta_truncated) box.appendChild(uiLabel('div', 'ag-card-meta',
       'Some historical results were omitted.', '历史记录较大，部分结果未保留。'));
   }
-  function syncLivePanelSummary(bubble) {
-    if (!bubble) return;
-    var panel = bubble.querySelector('.ag-live-process');
-    if (!panel) return;
-    var summary = panel.querySelector('summary');
-    if (!summary) return;
-    var hasThinking = !!state.streamThinking;
-    var toolCount = (state.liveTools || []).length;
-    summary.replaceChildren();
-    if (hasThinking && toolCount) {
-      summary.append(uiLabel('span', '', 'Thinking & tool calls', '思考与工具调用'),
-        el('span', 'ag-count', ' (' + toolCount + ')'));
-    } else if (hasThinking) {
-      summary.append(uiLabel('span', '', 'Thinking', '思考过程'));
-    } else {
-      summary.append(uiLabel('span', '', 'Tool calls', '工具调用'),
-        el('span', 'ag-count', ' (' + toolCount + ')'));
+  function clearStreamTimer() {
+    if (state.streamTimer) {
+      clearInterval(state.streamTimer);
+      state.streamTimer = null;
     }
-    var body = panel.querySelector('.ag-thinking-body');
-    if (body) body.hidden = !hasThinking;
+  }
+  function updateStreamTimer() {
+    if (!state.streamStartedAt) return;
+    var elapsed = Math.max(0, Date.now() - state.streamStartedAt);
+    var bubble = state.streamBubble;
+    if (bubble) {
+      var panel = bubble.querySelector('.ag-live-process');
+      if (panel) {
+        var elapse = panel.querySelector('.ag-process-elapsed');
+        if (elapse) elapse.textContent = formatProcessDuration(elapsed);
+      }
+    }
+    (state.streamTimeline || []).forEach(function (item) {
+      if (!item || item.duration_ms != null || !item._metaEl) return;
+      var d = Math.max(0, Date.now() - (item.startedAt || state.streamStartedAt));
+      if (item.kind === 'thinking') item._metaEl.textContent = processThinkingMeta(d);
+      else if (item.kind === 'tool') item._metaEl.textContent = formatProcessDuration(d);
+    });
+  }
+  function startStreamTimer() {
+    clearStreamTimer();
+    state.streamTimer = setInterval(updateStreamTimer, 250);
+    updateStreamTimer();
+  }
+  function closeOpenThinking() {
+    var item = state.liveThinkingItem;
+    if (!item) return;
+    item.liveOpen = false;
+    if (item.duration_ms == null) {
+      item.duration_ms = Math.max(0, Date.now() - (item.startedAt || Date.now()));
+    }
+    if (item._metaEl) item._metaEl.textContent = processThinkingMeta(item.duration_ms);
+    state.liveThinkingItem = null;
   }
   function ensureLiveProcessPanel(bubble) {
     var panel = bubble.querySelector('.ag-live-process');
     if (panel) return panel;
-    panel = el('details', 'ag-steps ag-thinking ag-live-thinking ag-live-process');
-    panel.appendChild(el('summary'));
-    panel.appendChild(el('div', 'ag-process-text ag-thinking-body', ''));
-    panel.appendChild(el('div', 'ag-live-tools'));
+    panel = createProcessPanel([], {live: true});
+    panel.classList.add('ag-live-process');
     var md = bubble.querySelector('.ag-md');
     if (md) bubble.insertBefore(panel, md); else bubble.appendChild(panel);
     return panel;
@@ -4748,9 +8467,7 @@
   function ensureLiveContainer() {
     var bubble = ensureStreamBubble();
     var panel = ensureLiveProcessPanel(bubble);
-    var box = panel.querySelector('.ag-live-tools');
-    syncLivePanelSummary(bubble);
-    return box;
+    return panel.querySelector('.ag-process-timeline');
   }
   function statusLabel(value) {
     var labels = {running:['Running','运行中'],ok:['Completed','已完成'],pending:['Awaiting confirmation','等待确认'],err:['Failed','失败']};
@@ -4761,22 +8478,27 @@
     // The preceding stream belonged to the tool turn, not the final answer.
     if (state.streamText && state.streamBubble) {
       state.streamText='';
-      state.streamBubble.querySelector('.ag-md').replaceChildren();
+      var oldMd = state.streamBubble.querySelector('.ag-md');
+      if (oldMd) oldMd.replaceChildren();
     }
+    closeOpenThinking();
+    var query = (data && data.query && typeof data.query === 'object') ? data.query : {};
     var item = {
-      step: data.step, tool: data.tool || '?', status: 'running',
-      body: '…', args: Array.isArray(data.args_keys) ? data.args_keys : []
+      kind: 'tool', step: data && data.step, tool: (data && data.tool) || '?', status: 'running',
+      body: '', args: Array.isArray(data && data.args_keys) ? data.args_keys : [],
+      query: query, startedAt: Date.now(), duration_ms: null
     };
     state.liveTools.push(item);
-    var card = el('div', 'ag-tool-card running');
-    var head = el('div', 'head');
-    head.appendChild(el('span', '', state.liveTools.length+'. ' + item.tool));
-    head.appendChild(statusLabel('running'));
-    card.appendChild(head);
-    card.appendChild(el('div', 'body', item.body));
-    item._card = card;
-    ensureLiveContainer().appendChild(card);
-    $('messages').scrollTop = $('messages').scrollHeight;
+    state.streamTimeline.push(item);
+    var row = renderProcessTool(item, true);
+    item._row = row;
+    item._metaEl = row.querySelector('.ag-pstep-meta');
+    item._labelEl = row.querySelector('.ag-pstep-label');
+    item._bodyEl = row.querySelector('.ag-ptool-body');
+    ensureLiveContainer().appendChild(row);
+    refreshLiveProcessSummary(state.streamBubble);
+    var pane = $('messages');
+    if (pane) pane.scrollTop = pane.scrollHeight;
     updateRuntimeHud();
     scheduleTraceRender();
   }
@@ -4784,25 +8506,35 @@
     var item = null;
     for (var i = state.liveTools.length - 1; i >= 0; i--) {
       var candidate = state.liveTools[i];
-      if (candidate.status === 'running' && String(candidate.tool) === String(data.tool || '')) {
-        item = candidate;
-        break;
-      }
+      if (candidate.status !== 'running') continue;
+      if (String(candidate.tool) !== String(data && data.tool || '')) continue;
+      if (candidate.step != null && data && data.step != null &&
+          Number(candidate.step) !== Number(data.step)) continue;
+      item = candidate;
+      break;
     }
     if (!item) return;
     item.status = data.pending_confirmation ? 'pending' : (data.is_error ? 'err' : 'ok');
+    var elapsed = (data.elapsed_ms != null) ? Number(data.elapsed_ms)
+      : (Date.now() - (item.startedAt || Date.now()));
+    item.duration_ms = processDurationValue(elapsed);
     var bits = [];
-    if (data.elapsed_ms != null) bits.push(String(data.elapsed_ms) + ' ms');
+    if (data.elapsed_ms != null) bits.push(formatProcessDuration(Number(data.elapsed_ms)));
     if (data.error_code) bits.push(String(data.error_code));
     var summary = data.result_preview ? summarizeToolBody(data.result_preview) : '';
     if (summary) bits.push(summary);
-    item.body = bits.join(' · ') || statusLabel(item.status).textContent;
-    if (item._card) {
-      item._card.className = 'ag-tool-card ' + item.status;
-      var head = item._card.querySelector('.head');
-      if (head && head.children[1]) head.children[1].replaceWith(statusLabel(item.status));
-      var body = item._card.querySelector('.body');
-      if (body) body.textContent = item.body;
+    item.body = bits.join(' · ') || '';
+    if (item._row) {
+      item._row.className = 'ag-pstep ag-ptool ' + item.status;
+      if (item._labelEl) item._labelEl.textContent = processToolLabel(item);
+      if (item._metaEl) {
+        item._metaEl.textContent = item.duration_ms != null ? formatProcessDuration(item.duration_ms) : '';
+      }
+      if (item._bodyEl) {
+        var bodyText = data.result_preview ? summarizeToolBody(data.result_preview) : '';
+        item._bodyEl.textContent = bodyText;
+        item._bodyEl.hidden = !bodyText;
+      }
     }
     updateRuntimeHud();
     scheduleTraceRender();
@@ -5165,6 +8897,7 @@
   }
 
   function showWelcome() {
+    if (visualDesk) visualDesk.close();
     var messages = $('messages');
     if (!messages) return;
     clear(messages);
@@ -5223,6 +8956,20 @@
     messages.appendChild(box);
     updateRuntimeHud();
     scheduleTraceRender();
+  }
+
+  function appendRetryError(message, retry) {
+    var wrap = el('div', 'ag-msg ag-msg-syscard');
+    wrap.appendChild(el('div', '', message));
+    if (typeof retry === 'function') {
+      var btn = el('button', 'ag-btn ag-btn-primary', uiText('Retry', '重试'));
+      btn.type = 'button';
+      btn.onclick = function () { btn.disabled = true; retry(); };
+      wrap.appendChild(btn);
+    }
+    $('messages').appendChild(wrap);
+    $('messages').scrollTop = $('messages').scrollHeight;
+    return wrap;
   }
 
   function appendMessage(role, content, meta) {
@@ -5339,8 +9086,8 @@
     } catch (e) {}
     state.providers = loadProviders();
     var savedSelection = loadSavedSelection();
-    // Default to the documented server route (DeepSeek Flash, temperature 0.1).
-    // OFM free lanes remain available only after the user explicitly selects them.
+    // Product contract: new identities default to the server-managed model.
+    // OFM Free remains selectable and an explicit saved choice always wins.
     if (!savedSelection || typeof savedSelection !== 'object') {
       savedSelection = { provider: 'server', model: state.defaultModel };
     }
@@ -5513,10 +9260,6 @@
   }
   function currentProvider() {
     return providerById(state.providerSelection && state.providerSelection.provider) || serverProvider();
-  }
-  function defaultFreeSelection() {
-    // Free lanes are opt-in: the documented default route is the server model.
-    return null;
   }
   function resolveProviderSelection() {
     var prov = providerById(state.providerSelection && state.providerSelection.provider);
@@ -5974,6 +9717,7 @@
   async function selectProject(id) {
     if (state.busy) { toast(uiText('Please wait for the current response to finish.', '请等待当前回答完成。'), true); return; }
     if (id === state.projectId) return;
+    if (visualDesk) visualDesk.close();
     state.projectId = id;
     state.conversationId = null;
     state.conversation = null;
@@ -6005,6 +9749,8 @@
     if (state.busy) { toast(uiText('Please wait for the current response to finish.', '请等待当前回答完成。'), true); return; }
     state.streamGeneration += 1;
     var data = await api('/api/agent/conversations/' + encodeURIComponent(id));
+    if (visualDesk) visualDesk.close();
+    if (pageBridge && id !== state.conversationId) pageBridge.disconnect();
     state.conversation = data.conversation;
     state.conversationId = id;
     state.traceEvents = [];
@@ -6012,6 +9758,7 @@
     state.liveTools = [];
     state.activeCitations = [];
     state.activeCitationN = null;
+    state.composerSuggestions = [];
     if ($('ag-research') && state.conversation && state.conversation.messages && state.conversation.messages.length) $('ag-research').setAttribute('aria-pressed','false');
     closeMobileSidebar();
     renderProjects();
@@ -6019,6 +9766,12 @@
     updateHeader();
     clear($('messages'));
     var msgs = state.conversation.messages || [];
+    var lastSuggestions = [];
+    msgs.forEach(function (m) {
+      if (m && m.role === 'assistant' && m.meta && Array.isArray(m.meta.suggested_queries)) {
+        lastSuggestions = m.meta.suggested_queries;
+      }
+    });
     if (!msgs.length) {
       showWelcome();
     } else {
@@ -6053,6 +9806,9 @@
         $('messages').scrollTop = $('messages').scrollHeight;
       }
     }
+    renderLocalResultsForConversation(id);
+    renderComposerSuggestions(lastSuggestions);
+    loadConversationFeedback(id).catch(function () {});
     updateRuntimeHud();
     scheduleTraceRender();
   }
@@ -6090,7 +9846,7 @@
     if (!(await agConfirm('Delete conversation "' + (conv.title || '') + '"?', {danger: true}))) return;
     try {
       await api('/api/agent/conversations/' + encodeURIComponent(conv.id), { method: 'DELETE' });
-      if (state.conversationId === conv.id) { state.conversationId = null; state.conversation = null; }
+      if (state.conversationId === conv.id) { if (pageBridge) pageBridge.disconnect(); state.conversationId = null; state.conversation = null; }
       await loadProjects(state.projectId);
       if (!state.conversationId) { showWelcome(); updateHeader(); }
     } catch (err) { toast(err.message, true); }
@@ -6100,6 +9856,7 @@
   // the next message. The server-side conversation stays in the sidebar.
   function cleanPageNow() {
     state.streamGeneration += 1;
+    if (pageBridge) pageBridge.disconnect();
     state.conversationId = null;
     state.conversation = null;
     state.streamBubble = null;
@@ -6113,6 +9870,7 @@
     state.attachments = [];
     state.lastSent = null;
     state.lastQuestion = '';
+    renderComposerSuggestions([]);
     var input = $('composer');
     if (input) {
       input.value = '';
@@ -6341,6 +10099,11 @@
         var ld = ev.data || {};
         row.appendChild(traceBadge(['Tool limit', '工具上限', 'is-warn']));
         row.appendChild(el('span', '', clipTrace(ld.reason || ld.message || ld.tool || ld, 180)));
+      } else if (ev.kind === 'panel') {
+        var pd = ev.data || {};
+        row.appendChild(traceBadge(['Panel ready', '面板就绪', 'is-ok']));
+        row.appendChild(el('span', '', String(pd.panel_id || pd.panel_type || 'panel') +
+          (pd.tool ? ' · ' + String(pd.tool) : '')));
       } else return;
       container.appendChild(row);
     });
@@ -6621,6 +10384,7 @@
     updateScrim();
   }
   function openInspector(tab, toggle) {
+    if (visualDesk) visualDesk.close();
     var inspector = $('inspector');
     var shell = document.querySelector('.ag-app-shell');
     if (!inspector) return;
@@ -7684,6 +11448,7 @@
   // ---------------------------------------------------------------- chatting
   function setBusy(on) {
     state.busy = !!on;
+    if (!on) clearStreamTimer();
     updateSendButton();
     ['btn-stop', 'btn-stop-top'].forEach(function (id) {
       var stop = $(id);
@@ -7697,6 +11462,7 @@
     }
     updateRuntimeHud();
     scheduleTraceRender();
+    syncComposerSuggestions();
   }
   function setStatus(text) { $('agent-status').textContent = text || ''; }
 
@@ -7712,16 +11478,69 @@
     }
     return state.streamBubble;
   }
+  function livePanelHost() {
+    var bubble = ensureStreamBubble();
+    var host = bubble.querySelector('.ag-live-panels');
+    if (!host) {
+      host = el('div', 'ag-live-panels');
+      bubble.appendChild(host);
+    }
+    return host;
+  }
+  function renderLiveToolPanel(data) {
+    var panel = data && (data.panel || data);
+    if (!panel || typeof panel !== 'object') return null;
+    var host = livePanelHost();
+    var id = String(data.panel_id || panel.id || panel.type || ('panel-' + host.childElementCount));
+    var existing = null;
+    Array.prototype.forEach.call(host.querySelectorAll('[data-live-panel-id]'), function (node) {
+      if (node.getAttribute('data-live-panel-id') === id) existing = node;
+    });
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+    var card = el('div', 'ag-live-panel');
+    card.setAttribute('data-live-panel-id', id);
+    var node = vizRenderDashboardPanel(panel, null);
+    if (node) card.appendChild(node);
+    host.appendChild(card);
+    var pane = $('messages');
+    if (pane) pane.scrollTop = pane.scrollHeight;
+    return card;
+  }
+  function refreshLiveProcessSummary(bubble) {
+    var panel = bubble && bubble.querySelector ? bubble.querySelector('.ag-live-process') : null;
+    if (!panel) return;
+    var total = panel.querySelector('.ag-process-total');
+    if (!total) return;
+    var n = (state.liveTools || []).length;
+    total.textContent = uiText('Thinking & tool calls', '思考与工具调用') + ' (' + n + ')';
+  }
   function appendThinking(delta) {
     if (!delta) return;
     state.streamThinking += delta;
     var bubble = ensureStreamBubble();
     var panel = ensureLiveProcessPanel(bubble);
-    var body = panel.querySelector('.ag-thinking-body');
-    var text = state.streamThinking;
-    body.textContent = text.length > 20000 ? '…' + text.slice(-20000) : text;
-    if (body) body.hidden = false;
-    syncLivePanelSummary(bubble);
+    refreshLiveProcessSummary(bubble);
+    var item = state.liveThinkingItem;
+    if (!item) {
+      item = {kind: 'thinking', step: null, startedAt: Date.now(), duration_ms: null,
+        text: '', liveOpen: true};
+      state.liveThinkingItem = item;
+      state.streamTimeline.push(item);
+      var row = renderProcessThinking(item, true);
+      item._row = row;
+      item._metaEl = row.querySelector('.ag-pstep-meta');
+      item._textEl = row.querySelector('.ag-pthink-text');
+      panel.querySelector('.ag-process-timeline').appendChild(row);
+    }
+    item.text += delta;
+    if (item._textEl) {
+      item._textEl.textContent = item.text.length > 20000 ? '…' + item.text.slice(-20000) : item.text;
+    }
+    if (item._metaEl) {
+      item._metaEl.textContent = processThinkingMeta(Math.max(0, Date.now() - item.startedAt));
+    }
+    var pane = $('messages');
+    if (pane) pane.scrollTop = pane.scrollHeight;
   }
   function resetStreamAnswer() {
     state.streamText = '';
@@ -7729,8 +11548,9 @@
     if (!bubble) return;
     var md = bubble.querySelector('.ag-md');
     if (md) md.textContent = '';
-    var hasThinking = !!bubble.querySelector('.ag-thinking-body') && !!state.streamThinking;
-    var hasTools = !!bubble.querySelector('.ag-live-tools') && (state.liveTools || []).length > 0;
+    var hasThinking = !!state.streamThinking ||
+      (state.streamTimeline || []).some(function (item) { return item && item.kind === 'thinking' && item.text; });
+    var hasTools = (state.liveTools || []).length > 0;
     if (!hasThinking && !hasTools) {
       if (bubble.parentNode) bubble.parentNode.removeChild(bubble);
       state.streamBubble = null;
@@ -7820,7 +11640,9 @@
       verification: data.verification || null, truncated: !!data.truncated,
       evidence_scope: data.evidence_scope || null,
       citations: (Array.isArray(data.citations) && data.citations.length) ? data.citations : (state.liveCitations || []),
-      thinking: data.thinking || '', 
+      thinking: data.thinking || '',
+      thinking_segments: Array.isArray(data.thinking_segments) ? data.thinking_segments : [],
+      elapsed_seconds: data.elapsed_seconds != null ? data.elapsed_seconds : null,
       finish_reason: data.finish_reason || '', verification_revised: !!data.verification_revised,
       stopped: data.stopped, context: data.context, skills_used: data.skills_used,
       model: data.model || sent.model || state.model,
@@ -7845,12 +11667,20 @@
       index_build_time: data.index_build_time || '',
       answer_status: data.answer_status || (data.verification && data.verification.downgraded ? 'unverified' : ''),
       token_usage: data.token_usage && typeof data.token_usage === 'object' ? data.token_usage : {},
+      ai_summary: data.ai_summary && typeof data.ai_summary === 'object' ? data.ai_summary : null,
+      closing_summary: typeof data.closing_summary === 'string' ? data.closing_summary : '',
       use_memory: data.use_memory,
       use_revision: data.use_revision,
       conversation_id: data.conversation_id || state.conversationId,
       assistant_message_id: data.assistant_message_id || null,
       live_tools: state.liveTools.map(function (t) {
-        return { step: t.step, tool: t.tool, status: t.status, body: t.body };
+        return { step: t.step, tool: t.tool, status: t.status, body: t.body,
+          elapsed_ms: t.duration_ms, query: t.query || {} };
+      }),
+      suggested_queries: normalizeSuggestions(data.suggested_queries || []),
+      process_timeline: (state.streamTimeline || []).map(function (t) {
+        return { kind: t.kind, step: t.step, tool: t.tool, status: t.status,
+          duration_ms: t.duration_ms, query: t.query || {}, text: t.text || '', body: t.body || '' };
       })
     };
     if (data.plan_state && typeof data.plan_state === 'object') {
@@ -7858,9 +11688,29 @@
       state.planMode = !!data.plan_state.active;
       syncPlanUI();
     }
+    var streamedPanels = (state.streamedPanels || []).map(function (item) {
+      return item && (item.panel || item);
+    }).filter(function (item) { return item && typeof item === 'object'; });
+    if (streamedPanels.length) {
+      var hasPanelPresentation = (meta.presentation || []).some(function (item) {
+        return item && (item.type === 'dashboard' || Array.isArray(item.panels));
+      });
+      if (!hasPanelPresentation) {
+        meta.presentation = (meta.presentation || []).concat([{
+          type: 'dashboard', title: uiText('Live panels', '实时面板'),
+          identity: {name: uiText('PVDP live panels', 'PVDP 实时面板')},
+          panels: streamedPanels
+        }]);
+      }
+    }
     var box = el('div', 'ag-msg ag-msg-assistant');
     renderAssistantBody(box, content, meta);
     $('messages').appendChild(box);
+    renderComposerSuggestions(meta.suggested_queries);
+    clearStreamTimer();
+    state.streamStartedAt = 0;
+    state.liveThinkingItem = null;
+    state.streamTimeline = [];
     state.liveTools = [];
     state.liveCitations = [];
     state.streamThinking = '';
@@ -7957,10 +11807,11 @@
     var quick = raw && !state.busy && !state.deepMode && !state.planMode &&
       !state.selectedSkills.length && !(state.attachments || []).some(function (a) { return a && a.status !== 'error'; })
       ? detectFastLookup(raw) : null;
-    if (!quick) { hint.hidden = true; hint.textContent = ''; return; }
+    if (!quick) { hint.hidden = true; hint.textContent = ''; syncComposerSuggestions(); return; }
     hint.hidden = false;
     hint.textContent = uiText('⚡ Quick lookup: press Send for an instant card (no LLM call)',
       '⚡ 快速查询：点击发送立即出卡片（不调用大模型）');
+    syncComposerSuggestions();
   }
   function renderFastLookup(payload, text, quick) {
     var pane = $('messages');
@@ -7988,10 +11839,14 @@
       corpus_version: payload.corpus_version || '', data_version: '',
       index_build_time: payload.index_build_time || '',
       answer_status: payload.answer_status || '', token_usage: {},
+      ai_summary: payload.ai_summary && typeof payload.ai_summary === 'object' ? payload.ai_summary : null,
+      closing_summary: typeof payload.closing_summary === 'string' ? payload.closing_summary : '',
       conversation_id: state.conversationId || '', assistant_message_id: null,
-      live_tools: [], force_data_cards: true
+      live_tools: [], force_data_cards: true,
+      suggested_queries: normalizeSuggestions(payload.suggested_queries || [])
     };
     renderAssistantBody(box, payload.answer || '', meta);
+    renderComposerSuggestions(meta.suggested_queries);
     var actions = el('div', 'ag-quick-lookup-actions');
     var ask = el('button', 'ag-btn', uiText('Ask the Agent for details', '让智能体详细回答'));
     ask.type = 'button';
@@ -8175,6 +12030,8 @@
     }
   }
 
+  var visualDesk = null;
+  var pageBridge = null;
   async function sendMessage(text, opts) {
     opts = opts || {};
     text = String(text == null ? '' : text).trim();
@@ -8201,23 +12058,28 @@
     // double-clicks cannot create parallel conversations/messages.
     setBusy(true);
     state.traceEvents = [];
+    state.streamedPanels = [];
     state.tracePendingCalls = null;
-    if (window.innerWidth >= 1100 && $('inspector') && $('inspector').hidden) {
+    // Auto-opening Trace would close the connected iframe and discard its live
+    // page handle before this request reads pageBridge.turn().
+    if (window.innerWidth >= 1100 && $('inspector') && $('inspector').hidden &&
+        (!visualDesk || $('ag-visual-desk').hidden)) {
       openInspector('trace', false);
     }
     updateRuntimeHud();
     scheduleTraceRender();
     try {
-      var modeToRun = opts.mode || (opts.confirmed ? 'fast' : (state.deepMode ? 'deep' : 'fast'));
+      if (state.analysisMode === 'deep') state.deepMode = true;
+      var modeToRun = opts.mode || (opts.confirmed ? 'fast' : (state.deepMode || state.analysisMode === 'deep' ? 'deep' : 'fast'));
       var egressAck = false;
-      var quick = (!opts.skipFast && !opts.skipUser && !chosen.length && modeToRun === 'fast' &&
-          !state.deepMode && !state.planMode && !state.selectedSkills.length)
+      var quick = (!(pageBridge && pageBridge.active()) && !opts.skipFast && !opts.skipUser && !chosen.length && modeToRun === 'fast' &&
+          !state.deepMode && !state.planMode && state.analysisMode !== 'full' && state.analysisMode !== 'deep' && !state.selectedSkills.length)
         ? detectFastLookup(text) : null;
       if (quick) {
         try {
           setStatus(uiText('Quick lookup…', '快速查询中…'));
           var quickPayload = await api('/api/agent/fast', {
-            method: 'POST', body: { kind: quick.kind, query: quick.query }
+            method: 'POST', body: { kind: quick.kind, query: quick.query, include_ai_summary: true }
           });
           var quickErrors = Number(quickPayload && quickPayload.tool_errors || 0);
           if (quickPayload && quickPayload.ok !== false && quickErrors === 0) {
@@ -8278,50 +12140,116 @@
       state.liveCitations = [];
       state.streamDone = false;
       state.liveTools = [];
+      state.streamTimeline = [];
+      state.liveThinkingItem = null;
+      state.streamStartedAt = Date.now();
+      startStreamTimer();
       var generation = ++state.streamGeneration;
       var abort = new AbortController();
       state.abort = abort;
+      var pageTurn = pageBridge && pageBridge.turn(abort.signal);
       var doneData = null;
       var clientRequestId = 'web-' + (Date.now().toString(36)) + '-' + Math.random().toString(36).slice(2, 12);
+      var outboxConvId = state.conversationId || '';
+      var outboxStorageKey = 'pvdb_outbox_head_' + outboxConvId;
+      var outboxCursor = 0;
+      if (outboxConvId) {
+        if (state.outboxHeads && state.outboxHeads[outboxConvId]) {
+          outboxCursor = Number(state.outboxHeads[outboxConvId]) || 0;
+        } else {
+          try { outboxCursor = Number(sessionStorage.getItem(outboxStorageKey) || 0) || 0; }
+          catch (e) { outboxCursor = 0; }
+        }
+      }
+      var rememberOutboxCursor = function (value) {
+        var c = Number(value) || 0;
+        if (c > outboxCursor) outboxCursor = c;
+        if (!outboxConvId) return;
+        state.outboxHeads = state.outboxHeads || {};
+        if (outboxCursor > (Number(state.outboxHeads[outboxConvId]) || 0)) {
+          state.outboxHeads[outboxConvId] = outboxCursor;
+          try { sessionStorage.setItem(outboxStorageKey, String(outboxCursor)); } catch (e) {}
+        }
+      };
+      var streamBody = Object.assign({
+        request_id: clientRequestId,
+        browser_page: pageTurn ? pageTurn.page : undefined,
+        // Keep the handed-off link visible and editable, scoped to this message.
+        source_page: (text.match(/^\/viruspage\/\?v=[a-z0-9][a-z0-9-]{0,159}(?:#ai)?$/m) || [])[0],
+        visual_workspace: visualDesk ? true : undefined,
+        visual_context: state.visualSelection ? state.visualSelection : undefined,
+        workspace_state: (function () {
+          try {
+            return window.PVDPAgent && window.PVDPAgent.getState
+              ? window.PVDPAgent.getState({includeData: true, activeOnlyData: true})
+              : undefined;
+          } catch (e) { return undefined; }
+        })(),
+        message: text,
+        conversation_id: state.conversationId,
+        project_id: state.projectId || undefined,
+        context: $('ag-research') && $('ag-research').getAttribute('aria-pressed')==='true' ? 'literature-review' : 'agent-workspace',
+        provider_id: selProvider.id,
+        model: model,
+        attachments: attachmentIds.length ? attachmentIds : undefined,
+        skills: state.selectedSkills.length ? state.selectedSkills : undefined,
+        mode: modeToRun,
+        include_ai_summary: true,
+        analysis_mode: state.analysisMode,
+        egress_ack: egressAck,
+        plan_mode: !!state.planMode,
+        confirm_mutating: !!(opts.confirmed || planApproved)
+      }, selProvider.custom ? { api_base: selProvider.base_url, api_key: selProvider.api_key } : {});
+      var maxStreamReconnects = 3;
       try {
-        var res = await privateFetch('/api/agent/chat/stream', {
-          method: 'POST', credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json', 'Accept': 'application/x-ndjson',
-                     'X-Request-Id': clientRequestId },
-          signal: abort.signal,
-          body: JSON.stringify(Object.assign({
-            request_id: clientRequestId,
-            message: text,
-            conversation_id: state.conversationId,
-            context: $('ag-research') && $('ag-research').getAttribute('aria-pressed')==='true' ? 'literature-review' : 'agent-workspace',
-            provider_id: selProvider.id,
-            model: model,
-            attachments: attachmentIds.length ? attachmentIds : undefined,
-            skills: state.selectedSkills.length ? state.selectedSkills : undefined,
-            mode: modeToRun,
-            egress_ack: egressAck,
-            plan_mode: !!state.planMode,
-            confirm_mutating: !!(opts.confirmed || planApproved)
-          }, selProvider.custom ? { api_base: selProvider.base_url, api_key: selProvider.api_key } : {}))
-        });
-        if (generation !== state.streamGeneration) {
-          try { abort.abort(); } catch (e) {}
-          return;
-        }
-        if (!res.ok) {
-          var d = null;
-          try { d = await res.json(); } catch (e) {}
-          if (identityError(res, d)) throw new Error('Workspace session changed');
-          var httpErr = new Error((d && d.error) || ('HTTP ' + res.status));
-          if (d && d.code) httpErr.code = d.code;
-          throw httpErr;
-        }
-        await readNdjsonStream(res, function (evt) {
+        for (var attempt = 0; attempt <= maxStreamReconnects; attempt++) {
+          var attemptBody = streamBody;
+          if (attempt > 0) {
+            if (!outboxConvId || !outboxCursor) break;
+            attemptBody = Object.assign({}, streamBody, { after: outboxCursor });
+            setStatus(uiText('Reconnecting to resume the stream…', '正在重连并续传未完成结果…'));
+            await new Promise(function (resolve) { setTimeout(resolve, 350 * attempt); });
+            if (generation !== state.streamGeneration) return;
+          }
+          try {
+            var res = await privateFetch('/api/agent/chat/stream', {
+              method: 'POST', credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json', 'Accept': 'application/x-ndjson',
+                         'X-Request-Id': clientRequestId },
+              signal: abort.signal,
+              body: JSON.stringify(attemptBody)
+            });
+            if (generation !== state.streamGeneration) {
+              try { abort.abort(); } catch (e) {}
+              return;
+            }
+            if (!res.ok) {
+              var d = null;
+              try { d = await res.json(); } catch (e) {}
+              if (identityError(res, d)) {
+                var idErr = new Error('Workspace session changed');
+                idErr.streamTerminal = true;
+                throw idErr;
+              }
+              var httpErr = new Error((d && d.error) || ('HTTP ' + res.status));
+              if (d && d.code) httpErr.code = d.code;
+              httpErr.streamTerminal = true;
+              throw httpErr;
+            }
+            await readNdjsonStream(res, function (evt) {
           if (!evt || !evt.event) return;
           if (generation !== state.streamGeneration) return;
+          if (evt.cursor != null) rememberOutboxCursor(evt.cursor);
           if (evt.event === 'ping') return;
+          if (evt.event === 'browser-action') {
+            if (pageTurn) pageTurn.respond(evt.data || {}).catch(function () {
+              toast(uiText('Page receipt failed. Inspect again.', '页面回执失败，请重新读取状态。'), true);
+            });
+            return;
+          }
           var data = evt.data || {};
           if (evt.event === 'text-delta') {
+            closeOpenThinking();
             appendDelta(data.delta || '');
             setStatus(uiText('Writing answer…', '正在生成回答…'));
           } else if (evt.event === 'thinking') {
@@ -8337,9 +12265,11 @@
               setStatus(uiText('Starting analysis…', '开始分析…'));
             }
           } else if (evt.event === 'reset') {
+            closeOpenThinking();
             resetStreamAnswer();
             setStatus(uiText('Running tool…', '正在运行工具…'));
           } else if (evt.event === 'answer-reset') {
+            closeOpenThinking();
             resetStreamAnswer();
             setStatus(uiText('Verifying and revising answer…', '核验并修订回答…'));
           } else if (evt.event === 'deep-stage') {
@@ -8373,6 +12303,15 @@
           } else if (evt.event === 'tool-limit') {
             state.traceEvents.push({ kind: 'limit', data: data });
             scheduleTraceRender();
+          } else if (evt.event === 'tool-panel') {
+            state.streamedPanels = state.streamedPanels || [];
+            state.streamedPanels.push(data);
+            state.traceEvents.push({kind: 'panel', data: data});
+            renderLiveToolPanel(data);
+            setStatus(uiText('Panel ready: ', '面板已就绪：') +
+              (data.panel_id || data.panel_type || '?') +
+              (data.panel_count_so_far ? ' · ' + data.panel_count_so_far : ''));
+            scheduleTraceRender();
           } else if (evt.event === 'tool-start') {
             setStatus(uiText('Running tool: ', '正在运行工具：') + (data.tool || '?'));
             onToolStart(data);
@@ -8387,9 +12326,26 @@
             state.streamDone = true;
             doneData = data;
           } else if (evt.event === 'error') {
-            throw new Error(data.error || 'agent error');
+            var streamError = new Error(data.error || 'agent error');
+            if (data.code) streamError.code = data.code;
+            streamError.streamTerminal = true;
+            throw streamError;
           }
-        });
+            });
+          } catch (streamErr) {
+            if (generation !== state.streamGeneration) return;
+            if (streamErr && (streamErr.name === 'AbortError' || streamErr.streamTerminal)) throw streamErr;
+            // Transient network/stream interruption: reconnect with the last
+            // persisted outbox cursor so no events are lost or replayed twice.
+            if (attempt < maxStreamReconnects && outboxConvId && outboxCursor) continue;
+            throw streamErr;
+          }
+          if (generation !== state.streamGeneration) return;
+          if (state.streamDone && doneData) break;
+          if (attempt >= maxStreamReconnects || !outboxConvId || !outboxCursor) {
+            throw new Error('Stream ended before completion.');
+          }
+        }
         if (generation !== state.streamGeneration) return;
         if (!state.streamDone || !doneData) throw new Error('Stream ended before completion.');
         setStatus('');
@@ -8410,6 +12366,18 @@
           setStatus(uiText('Stopped.', '已停止。'));
           removeEmptyStreamBubble();
           appendMessage('system', 'Stopped by user.');
+        } else if (err && err.code === 'outbox_cursor_expired') {
+          setStatus('');
+          removeEmptyStreamBubble();
+          appendMessage('system', uiText(
+            'The stream cursor expired; reloading the conversation to resync the latest result…',
+            '流式游标已过期，正在重新加载对话以同步最新结果…'));
+          var resyncConvId = state.conversationId;
+          setTimeout(function () {
+            if (!state.busy && resyncConvId && state.conversationId === resyncConvId) {
+              selectConversation(resyncConvId).catch(function () {});
+            }
+          }, 300);
         } else if (err && (err.code === 'turn_busy' || err.code === 'turn_lock_lost')) {
           setStatus('');
           removeEmptyStreamBubble();
@@ -8423,15 +12391,22 @@
         } else {
           setStatus('');
           removeEmptyStreamBubble();
-          appendMessage('system', 'Error: ' + (err && err.message ? err.message : err));
-          toast(err && err.message ? err.message : String(err), true);
+          var errorText = err && err.message ? err.message : String(err);
+          appendRetryError('Error: ' + errorText, function () {
+            sendMessage(text, { skipUser: false, attachments: chosen, model: model, provider_id: selProvider.id });
+          });
+          toast(errorText, true);
         }
       } finally {
         if (state.abort === abort) state.abort = null;
       }
     } finally {
+      clearStreamTimer();
+      state.streamStartedAt = 0;
       if (!state.streamDone && !state.tracePendingCalls) {
         state.liveTools = [];
+        state.streamTimeline = [];
+        state.liveThinkingItem = null;
         state.traceEvents = [];
       }
       if (typeof generation === 'undefined' || generation === state.streamGeneration) setBusy(false);
@@ -8441,6 +12416,20 @@
 
   // ---------------------------------------------------------------- events
   function bind() {
+    document.addEventListener('keydown', function (ev) {
+      var mod = ev.ctrlKey || ev.metaKey;
+      if (mod && !ev.altKey && String(ev.key).toLowerCase() === 'k') {
+        ev.preventDefault();
+        var composer = $('composer');
+        if (composer) { composer.focus(); composer.select(); }
+      } else if (mod && ev.altKey && String(ev.key).toLowerCase() === 'n') {
+        ev.preventDefault();
+        var newChat = $('btn-new-conv');
+        if (newChat && !newChat.disabled) newChat.click();
+      } else if (ev.key === 'Escape' && state.busy && state.abort) {
+        try { state.abort.abort(); } catch (_) {}
+      }
+    });
     $('btn-new-project').onclick = openProjectModal;
     $('project-modal-close').onclick = closeProjectModal;
     $('project-modal-cancel').onclick = closeProjectModal;
@@ -8523,6 +12512,10 @@
       var wrap = btnMore ? btnMore.parentNode : null;
       var menu = $('more-menu');
       if (menu && !menu.hidden && wrap && !wrap.contains(ev.target)) closeMoreMenu();
+      var amenu = $('ag-analysis-mode-menu'), abtn = $('ag-analysis-mode-btn');
+      if (amenu && !amenu.hidden && abtn && !abtn.contains(ev.target) && !amenu.contains(ev.target)) {
+        amenu.hidden = true; abtn.setAttribute('aria-expanded', 'false');
+      }
       var mwrap = document.querySelector('.ag-model-wrap');
       var mmenu = $('model-menu');
       if (mmenu && !mmenu.hidden && mwrap && !mwrap.contains(ev.target)) closeModelMenu();
@@ -8545,6 +12538,8 @@
         closeMoreMenu();
         closeComposerMoreMenu();
         closeModelMenu();
+        if ($('ag-analysis-mode-menu')) { $('ag-analysis-mode-menu').hidden = true; }
+        if ($('ag-analysis-mode-btn')) { $('ag-analysis-mode-btn').setAttribute('aria-expanded', 'false'); }
         closeSideMoreMenu();
         closeApiModal();
         closeProjectModal();
@@ -8686,6 +12681,14 @@
       }
       $('composer').value = '';
       updateQuickHint();
+      if (!state.attachments.length && !state.identityLocked) {
+        if (visualDesk && visualDesk.handleView(text)) return;
+      }
+      if (!state.attachments.length && !(pageBridge && pageBridge.active()) && !state.identityLocked) {
+        if (visualDesk && visualDesk.command(text)) return;
+        // Apply explicit visual commands only (single or combined); questions still reach the model.
+        if (isVisualCommandText(text) && tryVisualCommands(text)) return;
+      }
       sendMessage(text, {});
     };
     $('btn-stop').onclick = function () {
@@ -8700,6 +12703,56 @@
     $('composer').addEventListener('input', updateQuickHint);
   }
 
+  var ANALYSIS_MODES = {
+    auto: {en: 'Auto analysis', zh: '自动分析',
+      tipEn: 'Automatically detect the analysis purpose and call the required module tools.',
+      tipZh: '自动识别分析目的并调用所需模块工具。'},
+    quick: {en: 'Quick overview', zh: '快速概览',
+      tipEn: 'Lightweight profile/record lookup; no forced extra module tools.',
+      tipZh: '轻量档案/记录查询，不强制扩展模块工具。'},
+    full: {en: 'Full analysis', zh: '全面分析',
+      tipEn: 'For a virus entity, cover all major PVDP modules and dedicated datasets.',
+      tipZh: '单病毒问题自动覆盖主要模块和专用数据集。'},
+    deep: {en: 'Deep analysis', zh: '深度分析',
+      tipEn: 'Plan, Python script, isolated sandbox, repair branches and verification.',
+      tipZh: '规划、Python 脚本、隔离沙箱、修复分支与验证。'}
+  };
+  function loadAnalysisMode() {
+    try {
+      var saved = localStorage.getItem('pvdb_agent_analysis_mode') || 'auto';
+      return Object.prototype.hasOwnProperty.call(ANALYSIS_MODES, saved) ? saved : 'auto';
+    } catch (e) { return 'auto'; }
+  }
+  function syncAnalysisModeUI() {
+    var mode = Object.prototype.hasOwnProperty.call(ANALYSIS_MODES, state.analysisMode)
+      ? state.analysisMode : 'auto';
+    var meta = ANALYSIS_MODES[mode];
+    var label = $('ag-analysis-mode-label');
+    if (label) label.textContent = uiText(meta.en, meta.zh);
+    var btn = $('ag-analysis-mode-btn');
+    if (btn) btn.title = uiText(meta.tipEn, meta.tipZh);
+    Array.prototype.forEach.call(document.querySelectorAll('.ag-analysis-option'), function (opt) {
+      var on = opt.getAttribute('data-analysis-mode') === mode;
+      opt.setAttribute('aria-checked', String(on));
+    });
+    var deep = $('ag-deep');
+    if (deep) {
+      var onDeep = mode === 'deep';
+      deep.setAttribute('aria-pressed', String(onDeep));
+      deep.textContent = onDeep ? uiText('Deep Analysis · on', '深度分析 · 开') : uiText('Deep Analysis', '深度分析');
+    }
+  }
+  function setAnalysisMode(mode, silent) {
+    if (!Object.prototype.hasOwnProperty.call(ANALYSIS_MODES, mode)) mode = 'auto';
+    state.analysisMode = mode;
+    state.deepMode = mode === 'deep';
+    try { localStorage.setItem('pvdb_agent_analysis_mode', mode); } catch (e) {}
+    syncAnalysisModeUI();
+    if (!silent) {
+      var meta = ANALYSIS_MODES[mode];
+      toast(uiText('Analysis mode: ', '分析模式：') + uiText(meta.en, meta.zh));
+    }
+  }
   function syncPlanUI() {
     var btn = $('ag-plan');
     if (btn) {
@@ -8710,11 +12763,217 @@
     if (ap) ap.hidden = !state.planMode;
   }
 
+  // ------------------------------------- Server-synced workspace state + share
+  function workspaceStateSnapshot() {
+    var sdk = null;
+    try {
+      sdk = window.PVDPAgent && window.PVDPAgent.getState
+        ? window.PVDPAgent.getState({includeData: false}) : null;
+    } catch (e) { sdk = null; }
+    var dash = findActiveDashboard();
+    var dinfo = dash && dash._dashboard ? dash._dashboard : null;
+    var dashboard = null;
+    if (dinfo) {
+      var ident = dinfo.identity && typeof dinfo.identity === 'object' ? dinfo.identity : {};
+      dashboard = {title: String(dinfo.title || ident.name || ident.species || '').slice(0, 160),
+                   virus_id: String(ident.virus_id || '').slice(0, 80)};
+    }
+    return {
+      schema: 'pvdp-workspace-state/1',
+      saved_at: new Date().toISOString(),
+      visual_selection: state.visualSelection || null,
+      visual_workspace: state.visualWorkspace || loadVisualWorkspace(),
+      page: sdk ? {
+        path: sdk.page && sdk.page.path || '',
+        title: sdk.page && sdk.page.title || '',
+        active_filters: sdk.active_filters || {},
+        selected_entity: sdk.selected_entity || null,
+        active_component: sdk.active_component || ''
+      } : null,
+      dashboard: dashboard
+    };
+  }
+  function applyWorkspaceStateSnapshot(snap) {
+    if (!snap || typeof snap !== 'object') return false;
+    state.restoringState = true;
+    try {
+      if (snap.visual_selection && typeof snap.visual_selection === 'object') {
+        setVisualSelection(snap.visual_selection);
+      }
+      if (snap.visual_workspace && typeof snap.visual_workspace === 'object' && snap.visual_workspace.panels) {
+        state.visualWorkspace = snap.visual_workspace;
+        try { localStorage.setItem(vizWorkspaceKey(), JSON.stringify(snap.visual_workspace)); } catch (e) {}
+        var dash = findActiveDashboard();
+        if (dash) {
+          dash._restoring = true;
+          try { vizRestoreWorkspace(dash); } finally { dash._restoring = false; }
+        }
+      }
+      if (snap.page && snap.page.active_filters && typeof snap.page.active_filters === 'object' &&
+          window.PVDPAgent && window.PVDPAgent.setFilters) {
+        try { window.PVDPAgent.setFilters(snap.page.active_filters); } catch (e) {}
+      }
+      return true;
+    } finally {
+      state.restoringState = false;
+    }
+  }
+  function scheduleWorkspaceStateSave() {
+    if (state.restoringState || state.identityLocked || state.bootstrapping || !state.projectId) return;
+    if (state.stateSaveTimer) clearTimeout(state.stateSaveTimer);
+    state.stateSaveTimer = setTimeout(function () {
+      state.stateSaveTimer = null;
+      saveWorkspaceStateToServer(false).catch(function () {});
+    }, 700);
+  }
+  async function saveWorkspaceStateToServer(force) {
+    if (!state.projectId || state.identityLocked) return null;
+    if (!force && (state.restoringState || state.bootstrapping)) return null;
+    var snap = workspaceStateSnapshot();
+    return api('/api/agent/workspace-state', { method: 'POST',
+      body: { project_id: state.projectId, state: snap } });
+  }
+  async function syncWorkspaceStateFromServer() {
+    try {
+      var qp = new URLSearchParams(location.search);
+      var sid = qp.get('share');
+      if (sid) {
+        var shared = await api('/api/agent/workspace-state/shared/' + encodeURIComponent(sid));
+        qp.delete('share');
+        try {
+          history.replaceState(null, '', location.pathname + (qp.toString() ? '?' + qp.toString() : '') + (location.hash || ''));
+        } catch (e) {}
+        state.viewingShared = true;
+        if (applyWorkspaceStateSnapshot(shared && shared.state)) {
+          toast(uiText('Shared workspace state loaded (read-only)', '已加载分享的工作区状态（只读）'));
+        }
+        return;
+      }
+      if (!state.projectId) return;
+      var res = await api('/api/agent/workspace-state?project_id=' + encodeURIComponent(state.projectId));
+      if (res && res.state) applyWorkspaceStateSnapshot(res.state);
+    } catch (e) {}
+  }
+  async function shareWorkspaceState() {
+    if (!state.projectId) {
+      toast(uiText('Select or create a project first.', '请先选择或创建项目。'), true);
+      return;
+    }
+    try {
+      await saveWorkspaceStateToServer(true);
+      var res = await api('/api/agent/workspace-state/share', {
+        method: 'POST', body: { project_id: state.projectId, ttl_days: 7 }
+      });
+      var url = location.origin + (res.url || ('/agent/?share=' + res.share_id));
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(url);
+      } catch (e) {}
+      try { window.prompt(uiText('Share URL (read-only, expires in 7 days):', '分享链接（只读，7 天内有效）：'), url); } catch (e) {}
+      toast(uiText('Workspace state share link created', '工作区状态分享链接已创建'));
+    } catch (err) {
+      toast(uiText('Share failed: ', '分享失败：') + ((err && err.message) || err), true);
+    }
+  }
+
+  async function claimHandoffFromUrl() {
+    var qp;
+    try { qp = new URLSearchParams(location.search); } catch (e) { return; }
+    var hid = qp.get('handoff');
+    if (!hid) return;
+    qp.delete('handoff');
+    try {
+      history.replaceState(null, '', location.pathname + (qp.toString() ? '?' + qp.toString() : '') + (location.hash || ''));
+    } catch (e) {}
+    if (!/^ho_[0-9a-f]{16,32}$/.test(hid)) return;
+    try {
+      var data = await api('/api/agent/handoff/' + encodeURIComponent(hid) + '/claim', { method: 'POST' });
+      var hp = (data && data.payload) || {};
+      if (hp.project_id && state.projects.some(function (p) { return p.id === hp.project_id; }) &&
+          state.projectId !== hp.project_id) {
+        await loadProjects(hp.project_id);
+      }
+      if (hp.visual_context && typeof hp.visual_context === 'object') {
+        setVisualSelection(hp.visual_context);
+      }
+      var text = String(hp.text || hp.question || '').trim();
+      if (/^\/viruspage\/\?v=[a-z0-9][a-z0-9-]{0,159}(?:#ai)?$/.test(hp.source_page || '')) {
+        text += '\n' + hp.source_page;
+      }
+      if (hp.query && typeof hp.query === 'object' && Object.keys(hp.query).length) {
+        var bits = [];
+        if (hp.query.dataset) bits.push('dataset=' + hp.query.dataset);
+        if (hp.query.data_scope) bits.push('data_scope=' + hp.query.data_scope);
+        if (hp.query.filters && Object.keys(hp.query.filters).length) bits.push('filters=' + JSON.stringify(hp.query.filters));
+        if (hp.query.total_matched != null) bits.push('total_matched=' + hp.query.total_matched);
+        if (hp.query.match_rule) bits.push('match_rule=' + hp.query.match_rule);
+        if (hp.query.dataset_version) bits.push('dataset_version=' + hp.query.dataset_version);
+        if (hp.query.collection_fingerprint) bits.push('collection_fingerprint=' + hp.query.collection_fingerprint);
+        if (hp.query.selection) bits.push('selection=' + hp.query.selection);
+        if (bits.length) text = (text ? text + '\n' : '') + '[' + uiText('Handoff context: ', '交接上下文：') + bits.join(' · ') + ']';
+      }
+      if (text && $('composer') && !$('composer').value) fillComposerPrompt(text);
+    } catch (err) {
+      if (err && err.status !== 404) toast(uiText('Could not restore the workspace handoff.', '工作台交接恢复失败。'), true);
+    }
+  }
+
   async function boot() {
+    wireComputing();
+    wireLocalToolResults();
     // Compact deployments omit these optional shortcuts. The sidebar, theme
     // and composer must still initialize when the shortcuts are not present.
+    if ($('btn-visual') && window.PVDPVisualDesk) {
+      visualDesk = window.PVDPVisualDesk({
+        trigger: $('btn-visual'), messages: $('messages'), t: uiText, table: workView,
+        library: requireLibrary, beforeOpen: closeInspector,
+        connectView: function (frame, signal) {
+          return !state.busy && !state.identityLocked && pageBridge && pageBridge.connectFrame(frame, signal);
+        },
+        locked: function () { return state.identityLocked || $('btn-visual').disabled; }
+      });
+    }
+    if (window.PVDPAgent && window.PVDPAgent.registerComponent) {
+      try {
+        window.PVDPAgent.registerComponent({
+          id: 'page:/agent/:workspace_shell', type: 'workspace', title: 'Agent workspace',
+          page: '/agent/', interactive: true,
+          getState: function () {
+            return {path: '/agent/', view: 'workspace', busy: !!state.busy,
+              project_id: state.projectId || '', conversation_id: state.conversationId || '',
+              visual_desk_open: !!(visualDesk && $('ag-visual-desk') && !$('ag-visual-desk').hidden),
+              active_component: (window.PVDPAgent.getState && (window.PVDPAgent.getState({includeData: false}).active_component || '')) || ''};
+          },
+          getVisibleData: function () { return {panels: document.querySelectorAll('#messages .ag-vpanel').length}; },
+          getSelection: function () { return state.visualSelection || null; },
+          getAvailableActions: function () { return ['open_visual_desk', 'close_visual_desk', 'apply_linkage', 'clear_linkage', 'ask_agent']; },
+          executeAction: function (action, params) {
+            var a = String(action || '').toLowerCase();
+            if (a === 'open_visual_desk' && visualDesk) { visualDesk.command('打开工作台'); return {ok: true, verified: true}; }
+            if (a === 'close_visual_desk' && visualDesk) { visualDesk.close(); return {ok: true, verified: true}; }
+            if (a === 'apply_linkage' && window.PVDPAgent.applyLinkage) {
+              return {ok: true, verified: true, linkage: window.PVDPAgent.applyLinkage((params || {}).selection, (params || {}).tokens)};
+            }
+            if (a === 'clear_linkage' && window.PVDPAgent.clearLinkage) { window.PVDPAgent.clearLinkage(); return {ok: true, verified: true}; }
+            if (a === 'ask_agent' && $('composer')) { $('composer').focus(); return {ok: true, verified: false}; }
+            return {ok: false, error: 'unsupported_action'};
+          },
+          exportView: function () { return {path: '/agent/', selection: state.visualSelection || null}; }
+        });
+      } catch (e) {}
+    }
     if ($('ag-results')) $('ag-results').onclick=showResearchDesk;
     if($('ag-monitor')){$('ag-monitor').onclick=projectMonitor;document.addEventListener('visibilitychange',pulseQueue);}
+    if ($('ag-page-connect') && window.PVDPPageBridge) {
+      pageBridge = window.PVDPPageBridge(api, uiText, toast, function () {
+        return state.identityLocked ? null : state.workspaceScope + ':' + state.projectId;
+      });
+      $('ag-page-connect').hidden = false;
+      $('ag-page-connect').onclick = function () {
+        closeComposerMoreMenu();
+        if (!state.busy && !state.identityLocked) $('ag-page-picker').showModal();
+      };
+      $('ag-page-cancel').onclick = function () { $('ag-page-picker').close(); };
+    }
     if ($('pvdp-guide')) $('pvdp-guide').onclick=openPvdpGuide;
     var page=$('pvdp-guide') && pvdpPage();
     if(page){
@@ -8767,9 +13026,54 @@
         toast((err&&err.message)?err.message:uiText('Approve failed','批准失败'),true);
       }
     };
+    state.analysisMode = loadAnalysisMode();
+    state.deepMode = state.analysisMode === 'deep';
+    syncAnalysisModeUI();
+    if ($('ag-analysis-mode-btn') && $('ag-analysis-mode-menu')) {
+      $('ag-analysis-mode-btn').onclick = function (ev) {
+        if (ev) ev.stopPropagation();
+        var menu = $('ag-analysis-mode-menu');
+        if (!menu) return;
+        var open = menu.hidden;
+        menu.hidden = !open;
+        this.setAttribute('aria-expanded', String(open));
+      };
+      Array.prototype.forEach.call($('ag-analysis-mode-menu').querySelectorAll('.ag-analysis-option'), function (opt) {
+        opt.onclick = function (ev) {
+          if (ev) ev.stopPropagation();
+          setAnalysisMode(opt.getAttribute('data-analysis-mode'));
+          var menu = $('ag-analysis-mode-menu');
+          if (menu) menu.hidden = true;
+          var btn = $('ag-analysis-mode-btn');
+          if (btn) btn.setAttribute('aria-expanded', 'false');
+        };
+      });
+    }
     bind();
+    try { window.PVDB_VISUAL_METRICS = state.visualMetrics; } catch (e) {}
+    renderVisualSelectionChip();
     initSidebarResize();
     initContext();
+    try {
+      var qp = new URLSearchParams(location.search);
+      var ask = qp.get('ask') || qp.get('prefill') || '';
+      var contextLabel = qp.get('context') || qp.get('page') || '';
+      var prefill = '';
+      if (ask) {
+        prefill = contextLabel && ask.indexOf(contextLabel) < 0
+          ? uiText('Page context: ', '页面上下文：') + contextLabel + '\n' + ask
+          : ask;
+      } else if (contextLabel) {
+        prefill = uiText('About this page: ', '关于当前页面：') + contextLabel;
+      }
+      if (prefill && $('composer') && !$('composer').value) {
+        if (typeof fillComposerPrompt === 'function') fillComposerPrompt(prefill);
+        else { $('composer').value = prefill; }
+        if (qp.get('auto') === '1' && !state.busy && !state.identityLocked) {
+          setTimeout(function () { var send = $('btn-send'); if (send) send.click(); }, 250);
+        }
+      }
+    } catch (ignored) {}
     if (window.innerWidth >= 1200 && $('inspector')) {
       openInspector('trace', false);
     }
@@ -8779,6 +13083,7 @@
       updateNavHeight();
       updateHeaderText();
       updateComposerChips();
+      syncAnalysisModeUI();
       updateSendButton();
       if (state.meta) { renderAccount(); updateSkillsNote(); pulseQueue(); }
       renderScenarioStrip();
@@ -8790,6 +13095,9 @@
     syncThemeButton();
     updateRuntimeHud();
     setTimeout(updateNavHeight, 300);
+    // Loading the initial conversation clears prior view handles. Don't let a
+    // click race that transition and appear to close the new view immediately.
+    if (visualDesk) $('btn-visual').disabled = true;
     var bootstrapTry = 0;
     while (true) {
       state.bootstrapping = true;
@@ -8814,7 +13122,10 @@
           renderScenarioStrip();
         } catch (scenarioErr) {}
         await loadProjects();
+        await claimHandoffFromUrl();
+        await syncWorkspaceStateFromServer();
         state.bootstrapping = false;
+        if (visualDesk) $('btn-visual').disabled = false;
         updateRuntimeHud();
         scheduleTraceRender();
         break;
@@ -8835,6 +13146,536 @@
         break;
       }
     }
+  }
+
+  // ============================================================ Research Computing Center
+  var computePoll = null;
+  var computePollBusy = false;
+  var computeTick = 0;
+  var computeCurrentJob = '';
+  var computeJobs = [];
+  var computeObjectUrls = [];
+  var COMPUTE_SAMPLE = [
+    'import json, os',
+    'from pathlib import Path',
+    '',
+    'full = Path(os.environ.get("PVDB_DATA_FULL", "/data/full"))',
+    'ref = Path(os.environ.get("PVDB_DATA_REF", "/data/ref"))',
+    'work = Path(os.environ.get("PVDB_WORKSPACE", "/work"))',
+    '',
+    '# Read-only public FULL/REF data; write outputs only under /work',
+    'files = sorted(p.name for p in full.iterdir() if p.is_file())',
+    'result = {"data_full_files": len(files), "sample": files[:10]}',
+    '(work / "results").mkdir(exist_ok=True)',
+    '(work / "results" / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")',
+    'print(json.dumps(result, indent=2))',
+    ''
+  ].join('\n');
+
+  function computeProjectId() { return state.projectId || 'default'; }
+
+  function computeFileUrl(jobId, path) {
+    return '/api/agent/computing/jobs/' + encodeURIComponent(jobId) + '/file?project_id=' +
+      encodeURIComponent(computeProjectId()) + '&path=' + encodeURIComponent(path);
+  }
+
+  function computePackageUrl(jobId) {
+    return '/api/agent/computing/jobs/' + encodeURIComponent(jobId) + '/package?project_id=' +
+      encodeURIComponent(computeProjectId());
+  }
+
+  function computeRenderInputs(items) {
+    var box = $('compute-inputs');
+    if (!box) return;
+    box.textContent = '';
+    if (!items || !items.length) {
+      box.textContent = uiText('No project inputs uploaded.', '暂无项目输入文件。');
+      return;
+    }
+    box.textContent = uiText('Saved inputs: ', '已保存输入：') + items.map(function (it) {
+      return (it.name || '') + ' (' + computeFormatBytes(it.size) + ')';
+    }).join(', ');
+  }
+
+  async function uploadComputeInputsIfAny() {
+    var input = $('compute-input-files');
+    var files = input && input.files ? Array.prototype.slice.call(input.files) : [];
+    if (!files.length) return;
+    var fd = new FormData();
+    files.forEach(function (f) { fd.append('files', f, f.name); });
+    var res = await privateFetch('/api/agent/computing/inputs?project_id=' + encodeURIComponent(computeProjectId()), {
+      method: 'POST', body: fd
+    });
+    var data = null;
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) || ('Upload failed (HTTP ' + res.status + ')'));
+    }
+    input.value = '';
+    computeRenderInputs(data.inputs || []);
+  }
+
+  function computeStatusLabel(status) {
+    var map = {
+      queued: ['Queued', '排队中'],
+      running: ['Running', '运行中'],
+      completed: ['Completed', '已完成'],
+      failed: ['Failed', '失败'],
+      timeout: ['Timed out', '已超时']
+    };
+    var pair = map[status] || [String(status || 'Unknown'), String(status || '未知')];
+    return uiText(pair[0], pair[1]);
+  }
+
+  function computeFormatBytes(n) {
+    n = Number(n || 0);
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function computeStopPoll() {
+    if (computePoll) { clearInterval(computePoll); computePoll = null; }
+  }
+
+  function computeStartPoll() {
+    computeStopPoll();
+    computeTick = 0;
+    computePoll = setInterval(async function () {
+      if (computePollBusy) return;
+      var modal = $('computing-modal');
+      if (!modal || modal.hidden || !computeCurrentJob) { computeStopPoll(); return; }
+      computePollBusy = true;
+      try {
+        computeTick += 1;
+        var jobId = computeCurrentJob;
+        var data = await api('/api/agent/computing/jobs/' + encodeURIComponent(jobId) +
+          '?project_id=' + encodeURIComponent(computeProjectId()));
+        if (!computeCurrentJob || computeCurrentJob !== jobId) return;
+        var job = data.job || {};
+        if (job.status === 'queued' || job.status === 'running') {
+          computeRenderDetail(job);
+        } else {
+          computeStopPoll();
+          await loadComputing(jobId);
+        }
+        if (computeTick % 3 === 0) {
+          var list = await api('/api/agent/computing/jobs?project_id=' + encodeURIComponent(computeProjectId()));
+          computeJobs = list.jobs || [];
+          computeRenderJobs();
+        }
+      } catch (err) {
+        if (err && err.code === 'not_found') computeStopPoll();
+      } finally {
+        computePollBusy = false;
+      }
+    }, 1500);
+  }
+
+  function openComputingModal(jobId) {
+    var modal = $('computing-modal');
+    if (!modal) return;
+    modal.hidden = false;
+    if ($('compute-code') && !$('compute-code').value.trim()) $('compute-code').value = COMPUTE_SAMPLE;
+    if (jobId) computeCurrentJob = jobId;
+    loadComputing(computeCurrentJob);
+  }
+
+  function closeComputingModal() {
+    var modal = $('computing-modal');
+    if (modal) modal.hidden = true;
+    computeStopPoll();
+    computeObjectUrls.forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) {} });
+    computeObjectUrls = [];
+  }
+
+  function setComputeFormStatus(text, isError) {
+    var node = $('compute-form-status');
+    if (!node) return;
+    node.textContent = text || '';
+    node.style.color = isError ? 'var(--ag-danger)' : '';
+  }
+
+  async function loadComputing(jobId) {
+    var pid = encodeURIComponent(computeProjectId());
+    try {
+      var results = await Promise.all([
+        api('/api/agent/computing/workspace?project_id=' + pid),
+        api('/api/agent/computing/jobs?project_id=' + pid),
+        api('/api/agent/computing/inputs?project_id=' + pid)
+      ]);
+      computeRenderInfo(results[0]);
+      computeRenderInputs(results[2].inputs || []);
+      computeJobs = results[1].jobs || [];
+      computeRenderJobs();
+      var target = jobId || computeCurrentJob;
+      if (!target && computeJobs.length) target = computeJobs[0].job_id;
+      if (target) await loadComputeJob(target);
+      else computeRenderEmptyDetail();
+    } catch (err) {
+      setComputeFormStatus((err && err.message) || 'Failed to load computing workspace', true);
+    }
+  }
+
+  async function loadComputeJob(jobId) {
+    if (!jobId) return;
+    var modal = $('computing-modal');
+    if (!modal || modal.hidden) return;
+    try {
+      var data = await api('/api/agent/computing/jobs/' + encodeURIComponent(jobId) +
+        '?project_id=' + encodeURIComponent(computeProjectId()));
+      computeCurrentJob = jobId;
+      computeRenderDetail(data.job || {});
+      computeRenderJobs();
+      var job = data.job || {};
+      if (job.status === 'queued' || job.status === 'running') computeStartPoll();
+      else computeStopPoll();
+    } catch (err) {
+      setComputeFormStatus((err && err.message) || 'Failed to load job', true);
+    }
+  }
+
+  function computeRenderInfo(data) {
+    var box = $('compute-info');
+    if (!box) return;
+    box.textContent = '';
+    if (!data) return;
+    var q = data.quota || {};
+    var dv = data.data_version || {};
+    var used = Number(data.workspace_bytes || 0) / (1024 * 1024);
+    var dvSummary = String(dv.summary || '').split('\n')[0];
+    if (dvSummary.length > 90) dvSummary = dvSummary.slice(0, 90) + '…';
+    var bits = [
+      uiText('Project: ', '项目：') + (data.project_id || 'default'),
+      uiText('Workspace: ', '工作区：') + used.toFixed(2) + ' / ' + (q.workspace_mb || 2048) + ' MB',
+      uiText('Memory/job: ', '单任务内存：') + (q.memory_mb || 1024) + ' MB',
+      uiText('CPU/job: ', '单任务 CPU：') + (q.cpu || 1),
+      uiText('Timeout max: ', '最长运行：') + (q.max_timeout_s || 900) + ' s',
+      uiText('Profile: ', '配额：') + (q.profile || 'normal'),
+      uiText('Data version: ', '数据版本：') + (dvSummary || '-')
+    ];
+    bits.forEach(function (text, i) {
+      if (i) box.appendChild(document.createTextNode(' · '));
+      box.appendChild(el('span', '', text));
+    });
+    box.appendChild(document.createTextNode(' · '));
+    box.appendChild(uiLabel('span', 'ag-compute-ro', 'Raw data read-only', '原始数据只读'));
+  }
+
+  function computeRenderEmptyDetail() {
+    var box = $('compute-detail');
+    if (!box) return;
+    clear(box);
+    box.appendChild(uiLabel('div', 'ag-empty ag-datahub-empty',
+      'No compute jobs yet. Write a Python script on the left or ask the Agent to run an analysis in your workspace.',
+      '暂无计算任务。可在左侧编写 Python 脚本，或让 Agent 在你的工作区中运行分析。'));
+  }
+
+  function computeRenderJobs() {
+    var box = $('compute-jobs');
+    if (!box) return;
+    clear(box);
+    if (!computeJobs.length) {
+      box.appendChild(uiLabel('div', 'ag-empty ag-datahub-empty',
+        'No saved jobs in this project.', '此项目暂无已保存的任务。'));
+      return;
+    }
+    computeJobs.forEach(function (job) {
+      var btn = el('button', 'ag-compute-job' + (job.job_id === computeCurrentJob ? ' is-active' : ''));
+      btn.type = 'button';
+      btn.setAttribute('data-job-id', job.job_id);
+      var top = el('div', 'ag-compute-job-top');
+      top.appendChild(el('b', 'ag-compute-job-task', job.task || job.job_id));
+      var badge = el('span', 'ag-compute-badge is-' + (job.status || 'queued'), computeStatusLabel(job.status));
+      top.appendChild(badge);
+      btn.appendChild(top);
+      var meta = el('div', 'ag-compute-job-meta');
+      meta.textContent = job.job_id + ' · ' + (job.data_scope || 'full+ref') +
+        ' · ' + (job.created_at || '').replace('T', ' ').replace('Z', '');
+      btn.appendChild(meta);
+      var bar = el('div', 'ag-compute-progress');
+      var fill = el('span', 'ag-compute-progress-fill');
+      fill.style.width = Math.max(0, Math.min(100, Number(job.progress || 0))) + '%';
+      if (job.status === 'failed' || job.status === 'timeout') fill.className += ' is-error';
+      if (job.status === 'completed') fill.className += ' is-done';
+      bar.appendChild(fill);
+      btn.appendChild(bar);
+      btn.onclick = function () {
+        computeCurrentJob = job.job_id;
+        computeRenderJobs();
+        loadComputeJob(job.job_id);
+      };
+      box.appendChild(btn);
+    });
+  }
+
+  function computeRenderTable(rows) {
+    var wrap = el('div', 'ag-scroll ag-compute-table-wrap');
+    var table = el('table', 'ag-compute-table');
+    var cols = [];
+    rows.forEach(function (row) {
+      if (row && typeof row === 'object' && !Array.isArray(row)) {
+        Object.keys(row).forEach(function (k) { if (cols.indexOf(k) < 0 && cols.length < 10) cols.push(k); });
+      }
+    });
+    if (!cols.length) cols = ['value'];
+    var thead = el('thead');
+    var htr = el('tr');
+    cols.forEach(function (c) { htr.appendChild(el('th', '', c)); });
+    thead.appendChild(htr);
+    table.appendChild(thead);
+    var tbody = el('tbody');
+    rows.slice(0, 50).forEach(function (row) {
+      var tr = el('tr');
+      cols.forEach(function (c) {
+        var v;
+        if (row && typeof row === 'object' && !Array.isArray(row)) v = row[c];
+        else if (cols.length === 1) v = row;
+        else v = '';
+        if (v != null && typeof v === 'object') v = JSON.stringify(v);
+        tr.appendChild(el('td', '', v == null ? '' : String(v)));
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    if (rows.length > 50) wrap.appendChild(el('div', 'ag-card-meta', uiText('Showing first 50 rows', '仅显示前 50 行')));
+    return wrap;
+  }
+
+  function computeRenderPreview(preview) {
+    if (preview == null) return null;
+    if (Array.isArray(preview)) {
+      var objs = preview.filter(function (v) { return v && typeof v === 'object' && !Array.isArray(v); });
+      if (objs.length && objs.length === preview.length) return computeRenderTable(preview);
+      return computeRenderTable(preview.map(function (v) {
+        return { value: v != null && typeof v === 'object' ? JSON.stringify(v) : v };
+      }));
+    }
+    if (typeof preview === 'object') {
+      var keys = Object.keys(preview);
+      var primitives = keys.length > 0 && keys.every(function (k) {
+        return preview[k] == null || typeof preview[k] !== 'object';
+      });
+      if (primitives) return computeRenderTable(keys.map(function (k) { return { key: k, value: preview[k] }; }));
+    }
+    var pre = el('pre', 'ag-compute-pre', typeof preview === 'string' ? preview : JSON.stringify(preview, null, 2));
+    return pre;
+  }
+
+  function computeRenderDetail(job) {
+    var box = $('compute-detail');
+    if (!box) return;
+    clear(box);
+    computeObjectUrls.forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) {} });
+    computeObjectUrls = [];
+    var jobId = job.job_id || computeCurrentJob;
+
+    var head = el('div', 'ag-compute-detail-head');
+    var title = el('b', '', job.task || jobId);
+    head.appendChild(title);
+    var headActs = el('div', 'ag-compute-detail-acts');
+    headActs.appendChild(el('span', 'ag-compute-badge is-' + (job.status || 'queued'), computeStatusLabel(job.status)));
+    var pkg = el('a', 'ag-btn ag-compute-download', uiText('Repro package', '复现包'));
+    pkg.href = computePackageUrl(jobId);
+    pkg.setAttribute('download', jobId + '_reproducible.zip');
+    headActs.appendChild(pkg);
+    head.appendChild(headActs);
+    box.appendChild(head);
+    var sub = el('div', 'ag-card-meta');
+    sub.textContent = jobId + ' · ' + (job.data_scope || 'full+ref') + ' · ' +
+      uiText('sandbox: ', '沙箱：') + (job.sandbox_mode || '-') + ' · ' +
+      uiText('exit: ', '退出码：') + (job.exit_code == null ? '-' : job.exit_code) + ' · ' +
+      (job.elapsed_ms == null ? '' : (job.elapsed_ms + ' ms'));
+    box.appendChild(sub);
+
+    // Step progress: queued -> executing -> verifying -> done.
+    var stage = String(job.stage || '');
+    var cur = 0;
+    if (job.status === 'completed') cur = 3;
+    else if (job.status === 'failed' || job.status === 'timeout') cur = (stage === 'verifying' ? 2 : 1);
+    else if (stage === 'verifying') cur = 2;
+    else if (stage === 'executing' || stage === 'starting' || job.status === 'running') cur = 1;
+    var steps = [
+      ['Queued', '排队'],
+      ['Execute', '执行'],
+      ['Verify', '校验'],
+      ['Done', '完成']
+    ];
+    var stepBar = el('div', 'ag-compute-steps');
+    steps.forEach(function (pair, i) {
+      var s = el('div', 'ag-compute-step' + (i < cur || (cur === 3 && i === 3) ? ' is-done' : '') +
+        (i === cur && job.status !== 'completed' ? ' is-active' : '') +
+        ((job.status === 'failed' || job.status === 'timeout') && i === cur ? ' is-error' : ''));
+      s.appendChild(el('span', 'ag-compute-step-dot', String(i + 1)));
+      s.appendChild(uiLabel('span', 'ag-compute-step-label', pair[0], pair[1]));
+      stepBar.appendChild(s);
+    });
+    box.appendChild(stepBar);
+
+    if (job.error) {
+      box.appendChild(el('div', 'ag-compute-error', uiText('Error: ', '错误：') + job.error));
+    }
+
+    var previewWrap = el('div', 'ag-compute-section');
+    previewWrap.appendChild(uiLabel('b', '', 'Result preview', '结果预览'));
+    if (job.result_preview != null) {
+      var node = computeRenderPreview(job.result_preview);
+      if (node) previewWrap.appendChild(node);
+    } else {
+      previewWrap.appendChild(uiLabel('div', 'ag-card-meta',
+        'No result.json preview yet (write results/result.json for a structured preview).',
+        '暂无 result.json 预览（可写入 results/result.json 获得结构化预览）。'));
+    }
+    box.appendChild(previewWrap);
+
+    // Files
+    var files = Array.isArray(job.files) ? job.files : [];
+    var filesWrap = el('div', 'ag-compute-section');
+    filesWrap.appendChild(uiLabel('b', '', 'Files, tables, figures & reports', '文件、表格、图片与报告'));
+    if (!files.length) {
+      filesWrap.appendChild(uiLabel('div', 'ag-card-meta', 'No files saved yet.', '暂无文件。'));
+    }
+    var fileList = el('div', 'ag-compute-files');
+    files.forEach(function (f) {
+      if (!f || !f.path) return;
+      var row = el('div', 'ag-compute-file');
+      var info = el('div', 'ag-compute-file-info');
+      info.appendChild(el('b', '', f.name || f.path));
+      var detail = f.path + (f.size != null ? ' · ' + computeFormatBytes(f.size) : '') +
+        (f.kind ? ' · ' + f.kind : '') + (f.sha256 ? ' · sha256 ' + String(f.sha256).slice(0, 12) : '');
+      info.appendChild(el('span', 'ag-card-meta', detail));
+      row.appendChild(info);
+      // Download link (same-origin cookie auth).
+      var a = el('a', 'ag-btn ag-compute-download', uiText('Download', '下载'));
+      a.href = computeFileUrl(jobId, f.path);
+      a.setAttribute('download', f.name || 'file');
+      row.appendChild(a);
+      var isFigure = f.kind === 'figure' || /\.(png|jpe?g|webp|svg)$/i.test(f.name || f.path);
+      if (isFigure && /\.(png|jpe?g|webp|svg)$/i.test(f.name || f.path)) {
+        var img = el('img', 'ag-compute-figure');
+        img.alt = f.name || f.path;
+        img.loading = 'lazy';
+        privateFetch(computeFileUrl(jobId, f.path)).then(function (r) {
+          return r.ok ? r.blob() : null;
+        }).then(function (blob) {
+          if (!blob) return;
+          var u = URL.createObjectURL(blob);
+          computeObjectUrls.push(u);
+          img.src = u;
+        }).catch(function () {});
+        row.appendChild(img);
+      }
+      if (/\.(csv|tsv)$/i.test(f.name || f.path)) {
+        var prevBtn = uiLabel('button', 'ag-btn ag-compute-download', 'Preview', '预览');
+        prevBtn.type = 'button';
+        prevBtn.onclick = function () {
+          var pre = el('pre', 'ag-compute-pre', uiText('Loading…', '加载中…'));
+          row.appendChild(pre);
+          privateFetch(computeFileUrl(jobId, f.path)).then(function (r) { return r.text(); }).then(function (text) {
+            var lines = text.split(/\r?\n/);
+            pre.textContent = lines.slice(0, 60).join('\n') + (lines.length > 60 ? '\n…' : '');
+          }).catch(function (err) { pre.textContent = String(err); });
+          prevBtn.disabled = true;
+        };
+        row.appendChild(prevBtn);
+      }
+      fileList.appendChild(row);
+    });
+    filesWrap.appendChild(fileList);
+    box.appendChild(filesWrap);
+
+    // Script / logs / provenance (fetched on demand from saved files).
+    function addTextDetails(labelEn, labelZh, path, open) {
+      var present = files.some(function (f) { return f && f.path === path; }) ||
+        (path === 'scripts/analysis.py') || (path === 'provenance.json') || (path === 'logs/execution.log');
+      if (!present) return;
+      var det = el('details', 'ag-compute-details');
+      if (open) det.open = true;
+      var sum = uiLabel('summary', '', labelEn, labelZh);
+      det.appendChild(sum);
+      var pre = el('pre', 'ag-compute-pre', uiText('Loading…', '加载中…'));
+      det.appendChild(pre);
+      var loaded = false;
+      det.addEventListener('toggle', function () {
+        if (!det.open || loaded) return;
+        loaded = true;
+        privateFetch(computeFileUrl(jobId, path)).then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.text();
+        }).then(function (text) {
+          pre.textContent = text.length > 20000 ? text.slice(0, 20000) + '\n…' : text;
+        }).catch(function (err) { pre.textContent = String(err); });
+      });
+      if (open) det.dispatchEvent(new Event('toggle'));
+      box.appendChild(det);
+    }
+    addTextDetails('Python script (saved snapshot)', 'Python 脚本（已保存快照）', 'scripts/analysis.py', false);
+    addTextDetails('Execution log', '执行日志', 'logs/execution.log', job.status === 'failed' || job.status === 'timeout');
+    addTextDetails('Provenance & verification', '溯源与校验', 'provenance.json', false);
+
+    if (job.verification) {
+      var v = job.verification;
+      var vText = uiText('Verification: ', '校验：') +
+        (v.verified ? uiText('verified', '已验证') : uiText('not verified', '未验证')) +
+        ' · ' + uiText('data version stable: ', '数据版本稳定：') + (v.data_version_stable ? 'yes' : 'no') +
+        ' · ' + uiText('script intact: ', '脚本完整：') + (v.script_intact ? 'yes' : 'no');
+      box.appendChild(el('div', 'ag-card-meta ag-compute-verification', vText));
+    }
+  }
+
+  async function submitComputeJob(ev) {
+    if (ev) ev.preventDefault();
+    var codeEl = $('compute-code');
+    var code = codeEl ? codeEl.value : '';
+    if (!code.trim()) { setComputeFormStatus(uiText('Script is required.', '请填写脚本。'), true); return; }
+    var runBtn = $('compute-run');
+    if (runBtn) runBtn.disabled = true;
+    setComputeFormStatus(uiText('Queuing job…', '正在创建任务…'));
+    try {
+      await uploadComputeInputsIfAny();
+      var timeout = Number(($('compute-timeout') || {}).value || 60);
+      var data = await api('/api/agent/computing/jobs', {
+        method: 'POST',
+        body: {
+          project_id: computeProjectId(),
+          task: (($('compute-task') || {}).value || '').trim() || 'data_analysis',
+          data_scope: (($('compute-scope') || {}).value || 'full+ref'),
+          timeout_seconds: isFinite(timeout) ? timeout : 60,
+          code: code,
+          background: true
+        }
+      });
+      var job = (data && data.job) || {};
+      setComputeFormStatus(uiText('Job queued: ', '任务已创建：') + (job.job_id || ''));
+      computeCurrentJob = job.job_id || '';
+      await loadComputing(computeCurrentJob);
+    } catch (err) {
+      setComputeFormStatus((err && err.message) || 'Failed to start job', true);
+    } finally {
+      if (runBtn) runBtn.disabled = false;
+    }
+  }
+
+  function wireComputing() {
+    var modal = $('computing-modal');
+    if (!modal) return;
+    if ($('compute-close')) $('compute-close').onclick = closeComputingModal;
+    if ($('compute-refresh')) $('compute-refresh').onclick = function () { loadComputing(computeCurrentJob); };
+    if ($('compute-form')) $('compute-form').addEventListener('submit', submitComputeJob);
+    modal.addEventListener('click', function (ev) { if (ev.target === modal) closeComputingModal(); });
+    if ($('btn-compute')) $('btn-compute').onclick = function () { openComputingModal(''); };
+    if ($('btn-computing-menu')) $('btn-computing-menu').onclick = function () {
+      closeMoreMenu();
+      openComputingModal('');
+    };
+    if ($('btn-share-state')) $('btn-share-state').onclick = function () {
+      closeMoreMenu();
+      shareWorkspaceState();
+    };
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && modal && !modal.hidden) closeComputingModal();
+    });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
