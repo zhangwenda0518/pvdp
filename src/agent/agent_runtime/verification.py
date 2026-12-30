@@ -37,7 +37,7 @@ COUNT_CLAIM_RE = re.compile(
 COMPARE_RE = re.compile(r"\b(?:compare|comparison|versus|vs\.?|differences?)\b|比较|对比|差异", re.IGNORECASE)
 HOST_Q_RE = re.compile(r"\b(?:hosts?|host range|hosts? and)\b|宿主|寄主|寄主范围", re.IGNORECASE)
 VECTOR_Q_RE = re.compile(r"\b(?:vectors?|transmission|transmit|transmitted)\b|媒介|传播|传毒", re.IGNORECASE)
-EXTERNAL_TOOL_PREFIXES = ("pubmed_", "openalex_", "crossref_", "europepmc_", "arxiv_", "ols_")
+EXTERNAL_TOOL_PREFIXES = ("pubmed_", "openalex_", "crossref_", "europepmc_", "arxiv_", "ols_", "ictv_ontology_")
 LOCAL_LITERATURE_DATASETS = ("literature.papers", "literature.curated")
 KNOWLEDGE_TOOLS = ("knowledge_query", "knowledge_search", "literature_fulltext")
 EXTERNAL_LABEL_RE = re.compile(
@@ -770,6 +770,20 @@ def verify_answer(question: str, answer: str,
         verified_numbers=verified_numbers)
     claims_summary = summarize_claims(claims_list)
     checks["claims"] = claims_summary
+    weak_claims = [c for c in claims_list if isinstance(c, dict)
+                   and c.get("weak_evidence_risk")]
+    checks["weak_evidence_claims"] = {
+        "count": len(weak_claims),
+        "numbers": sorted({str(n) for c in weak_claims
+                           for n in (c.get("weak_only_numbers") or [])})[:20],
+        "identifiers": sorted({str(n) for c in weak_claims
+                              for n in (c.get("weak_only_identifiers") or [])})[:20],
+    }
+    if weak_claims:
+        msg = ("%d claim(s) rely on numbers/identifiers found only in cached AI Summary or "
+               "derived profile aggregates without independent confirmation" % len(weak_claims))
+        if msg not in warnings:
+            warnings.append(msg)
     high_risk_claims = [c for c in claims_list if isinstance(c, dict) and c.get("high_risk")]
     if high_risk_claims:
         msg = ("claim-level verification flagged %d high-risk unsupported or uncited claim(s)"
