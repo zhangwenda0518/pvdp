@@ -21,7 +21,13 @@
   var MOL_URL = '/structures3d/vendor/3Dmol-min.js';
   var PAGE_INTERVAL = 9000;
   var PAGE_HOLD = 6000;
-  var PHOTO_BATCH = 8;
+  function isSmallScreen() {
+    try {
+      var c = navigator.connection || {};
+      return !!(c.saveData || window.matchMedia('(max-width: 700px)').matches);
+    } catch (e) { return false; }
+  }
+  var PHOTO_BATCH = isSmallScreen() ? 4 : 8;
   var PHOTO_INTERVAL = 9000;
   var GENOME_INTERVAL = 11000;
   var RNA_INTERVAL = 10000;
@@ -198,6 +204,9 @@
 
   function startPageTimer() {
     if (pageTimer) return;
+    // On phones / data-saver keep the first slide static instead of cycling
+    // through genome/RNA/3D/network panels and downloading their assets.
+    if (isSmallScreen()) return;
     pageTimer = setInterval(function () {
       var panel = $('home-showcase');
       if (document.hidden || !panel || panel.matches(':hover, :focus-within') || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -380,11 +389,17 @@
       var tip = p.caption || label;
       if (p.credit) tip += ' — ' + p.credit;
       if (p.source) tip += ' (' + p.source + ')';
+      var img = '<img src="' + esc(p.thumb) + '"';
+      if (p.thumb_sm) {
+        img += ' srcset="' + esc(p.thumb_sm) + ' 240w, ' + esc(p.thumb) + ' 480w"'
+          + ' sizes="(max-width: 700px) 25vw, 130px"';
+      }
+      img += ' loading="lazy" decoding="async" alt="'
+        + esc((p.virus || t('Symptom', '症状')) + ' — ' + t('symptom photo', '症状照片')) + '">';
       html += '<a class="hc-photo" href="' + href + '"'
         + ' title="' + esc(tip) + '"'
         + ' data-virus="' + esc(p.virus || '') + '">'
-        + '<img src="' + esc(p.thumb) + '" loading="lazy" alt="'
-        + esc((p.virus || t('Symptom', '症状')) + ' — ' + t('symptom photo', '症状照片')) + '">'
+        + img
         + '<i>' + esc(p.source || '') + '</i>'
         + '<span>' + esc(label) + '</span></a>';
     }
@@ -425,8 +440,10 @@
         + t('composite genome maps', '张组合基因组图谱');
     }
     if (genomePZ) genomePZ.reset();
-    var next = list[(index + 1) % n];
-    if (next) { var pre = new Image(); pre.src = next.panel; }
+    if (!isSmallScreen()) {
+      var next = list[(index + 1) % n];
+      if (next) { var pre = new Image(); pre.src = next.panel; }
+    }
   }
 
   // ------------------------------------------------------- RNA slide
