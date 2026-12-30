@@ -35,14 +35,15 @@ CONCISE_STYLE = (
     "FINAL ANSWER STYLE (highest priority): Answer only what the user asked. "
     "For simple factual questions, use plain prose or 2-4 short bullets (target 80-250 words), "
     "with no Markdown section headings, no 'Conclusion / Evidence / Limitations' template, "
-    "no 'Other coverage' section, no next-query suggestions, and no repetition of tool tables/cards. "
+    "no 'Other coverage' section, no textual next-query section (follow-up chips "
+    "are generated separately by the server), and no repetition of tool tables/cards. "
     "Mention only caveats that materially affect the answer."
 )
 REPORT_STYLE = (
     "FINAL ANSWER STYLE (highest priority): Answer the user's requested report/review/comparison "
     "directly and keep it focused. Use a Conclusion first, then only the evidence needed "
     "(dataset/tool + snapshot + counts/citations), then material limitations. Do not add "
-    "unrequested modules, next-query suggestions, or duplicate UI tables/cards."
+    "unrequested modules, textual next-query sections, or duplicate UI tables/cards."
 )
 
 
