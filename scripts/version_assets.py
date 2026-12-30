@@ -203,7 +203,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     missing_refs: List[str] = []
     for page in pages:
         try:
-            text = page.read_text(encoding="utf-8")
+            with open(page, "r", encoding="utf-8", newline="") as fh:
+                text = fh.read()
         except OSError:
             continue
         rel_dir = "/" + page.parent.relative_to(docs).as_posix().strip("/")
@@ -221,7 +222,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             continue
         if new_text != text:
             tmp = page.with_name(page.name + ".tmp%d" % os.getpid())
-            tmp.write_text(new_text, encoding="utf-8")
+            with open(tmp, "w", encoding="utf-8", newline="") as fh:
+                fh.write(new_text)
             os.replace(tmp, page)
             changed += 1
             changed_paths.append(page.relative_to(docs).as_posix())
