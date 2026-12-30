@@ -55,7 +55,7 @@ class CircuitBreaker:
     def _entry(self, key: str) -> Dict[str, Any]:
         return self._state.setdefault(key, {
             "failures": 0, "opened_until": 0.0, "last_error": "",
-            "last_success": 0.0, "last_failure": 0.0,
+            "last_success": 0.0, "last_failure": 0.0, "last_category": "",
         })
 
     def allow(self, key: str) -> bool:
@@ -72,14 +72,16 @@ class CircuitBreaker:
             entry["opened_until"] = 0.0
             entry["last_success"] = now
             entry["last_error"] = ""
+            entry["last_category"] = ""
 
-    def record_failure(self, key: str, error: Any = "") -> None:
+    def record_failure(self, key: str, error: Any = "", category: str = "") -> None:
         now = self._now()
         with self._lock:
             entry = self._entry(str(key))
             entry["failures"] = int(entry.get("failures") or 0) + 1
             entry["last_failure"] = now
             entry["last_error"] = str(error or "")[:300]
+            entry["last_category"] = str(category or "")[:40]
             if entry["failures"] >= self.failure_threshold:
                 entry["opened_until"] = now + self.cooldown_s
 
@@ -139,6 +141,85 @@ def should_failover(exc: BaseException) -> bool:
     if any(token in low for token in _NON_FAILOVER_RE):
         return False
     return True
+
+
+# ---------------------------------------------------------------------------
+# Provider error taxonomy: machine-readable category for each failed call.
+# ---------------------------------------------------------------------------
+PROVIDER_ERROR_CATEGORIES = (
+    "cancelled", "context_overflow", "rate_limit", "quota", "auth",
+    "timeout", "server_error", "network", "bad_request", "unknown",
+)
+_ERROR_PATTERNS = (
+    ("cancelled", ("cancelled", "canceled", "turn lock lost", "aborted")),
+    ("context_overflow", ("context length", "context window", "context overflow",
+                          "maximum context length", "too many tokens",
+                          "prompt is too long")),
+    ("quota", ("insufficient_quota", "quota exceeded", "exceeded your current quota",
+               "billing", "credit balance", "余额", "欠费")),
+    ("rate_limit", ("rate limit", "rate_limit", "http 429", "error code: 429",
+                    "too many requests", "overloaded")),
+    ("auth", ("http 401", "http 403", "error code: 401", "error code: 403",
+              "unauthorized", "invalid api key", "incorrect api key",
+              "authentication", "forbidden", "permission denied")),
+    ("timeout", ("timeout", "timed out", "deadline exceeded")),
+    ("server_error", ("http 500", "http 502", "http 503", "http 504",
+                      "error code: 500", "error code: 502", "error code: 503",
+                      "error code: 504", "internal server error", "bad gateway",
+                      "service unavailable", "gateway timeout")),
+    ("network", ("connection refused", "connection reset", "connection aborted",
+                 "connectionerror", "broken pipe", "getaddrinfo",
+                 "name or service not known", "remote end closed",
+                 "network is unreachable", "temporary failure in name resolution")),
+    ("bad_request", ("http 400", "http 413", "http 422", "error code: 400",
+                     "invalid_request_error", "bad request", "payload too large",
+                     "redirected")),
+)
+_RETRYABLE_CATEGORIES = frozenset({"rate_limit", "timeout", "server_error", "network", "quota"})
+
+
+def classify_provider_error(exc: BaseException) -> Dict[str, Any]:
+    """Classify a provider/LLM exception into a stable, machine-readable bucket."""
+    name = type(exc or "").__name__.lower()
+    text = str(exc or "").lower()
+    category = "unknown"
+    if "timeout" in name or "deadline" in name:
+        category = "timeout"
+    elif "connection" in name:
+        category = "network"
+    elif "contextoverflow" in name:
+        category = "context_overflow"
+    else:
+        for cat, tokens in _ERROR_PATTERNS:
+            if any(token in text for token in tokens):
+                category = cat
+                break
+    return {
+        "category": category,
+        "retryable": category in _RETRYABLE_CATEGORIES,
+        "failover": category not in ("cancelled", "context_overflow", "bad_request"),
+    }
+
+
+def breaker_snapshot() -> Dict[str, Any]:
+    """Operator view of the process-wide model circuit breaker."""
+    breaker = _DEFAULT_BREAKER
+    if breaker is None:
+        return {}
+    now = time.time()
+    raw = breaker.snapshot()
+    out: Dict[str, Any] = {}
+    for key, entry in (raw or {}).items():
+        opened_until = float(entry.get("opened_until") or 0.0)
+        out[str(key)] = {
+            "failures": int(entry.get("failures") or 0),
+            "open": opened_until > now,
+            "opened_until": opened_until,
+            "last_failure": float(entry.get("last_failure") or 0.0),
+            "last_category": str(entry.get("last_category") or ""),
+            "last_error": str(entry.get("last_error") or "")[:200],
+        }
+    return out
 
 
 def _candidate_key(client: Any, fallback_key: str = "") -> str:
@@ -270,6 +351,7 @@ class FallbackLLMClient:
                  tools: List[Dict[str, Any]]) -> Any:
         errors: List[Tuple[str, BaseException]] = []
         self.last_failed_keys = []
+        self.last_error_categories: Dict[str, str] = {}
         for idx, (key, client) in enumerate(self.candidates):
             if not self.breaker.allow(key):
                 self.last_failed_keys.append(key + "#circuit_open")
@@ -279,7 +361,9 @@ class FallbackLLMClient:
             except Exception as exc:
                 if not should_failover(exc):
                     raise
-                self.breaker.record_failure(key, exc)
+                category = classify_provider_error(exc)["category"]
+                self.last_error_categories[key] = category
+                self.breaker.record_failure(key, exc, category=category)
                 errors.append((key, exc))
                 self.last_failed_keys.append(key)
                 continue
@@ -295,6 +379,7 @@ class FallbackLLMClient:
                     on_thinking_delta: Optional[Callable[[str], Any]] = None) -> Any:
         errors: List[Tuple[str, BaseException]] = []
         self.last_failed_keys = []
+        self.last_error_categories: Dict[str, str] = {}
         for idx, (key, client) in enumerate(self.candidates):
             if not self.breaker.allow(key):
                 self.last_failed_keys.append(key + "#circuit_open")
@@ -340,12 +425,14 @@ class FallbackLLMClient:
             except Exception as exc:
                 if not should_failover(exc):
                     raise
+                category = classify_provider_error(exc)["category"]
+                self.last_error_categories[key] = category
                 if emitted["text"] or emitted["thinking"]:
                     # Some deltas already reached the client: do not mix a
                     # second model's output into this answer.
-                    self.breaker.record_failure(key, exc)
+                    self.breaker.record_failure(key, exc, category=category)
                     raise
-                self.breaker.record_failure(key, exc)
+                self.breaker.record_failure(key, exc, category=category)
                 errors.append((key, exc))
                 self.last_failed_keys.append(key)
                 continue
