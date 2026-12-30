@@ -17,29 +17,66 @@
 <meta property="og:title" content="Virus Explorer Help">
 <meta property="og:description" content="Virus Explorer help: 5D linked filtering, timeline, map, genome viewer and virus profiles.">
 <meta property="og:url" content="https://plantvirusdb.top/help/explorer.html">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://plantvirusdb.top/assets/og/pvdp-default.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Plant Virus Database Platform">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Virus Explorer Help">
 <meta name="twitter:description" content="Virus Explorer help: 5D linked filtering, timeline, map, genome viewer and virus profiles.">
+<meta name="twitter:image" content="https://plantvirusdb.top/assets/og/pvdp-default.png">
+<meta name="twitter:image:alt" content="Plant Virus Database Platform">
+<link rel="alternate" hreflang="en" href="https://plantvirusdb.top/help/explorer.html?lang=en">
+<link rel="alternate" hreflang="zh-CN" href="https://plantvirusdb.top/help/explorer.html?lang=zh">
+<link rel="alternate" hreflang="x-default" href="https://plantvirusdb.top/help/explorer.html">
 <meta name="theme-color" content="#1a5276">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "WebPage",
+   "name": "Virus Explorer Help",
+   "url": "https://plantvirusdb.top/help/explorer.html",
+   "description": "Virus Explorer help: 5D linked filtering, timeline, map, genome viewer and virus profiles.",
+   "inLanguage": [
+    "en",
+    "zh-CN"
+   ],
+   "isPartOf": {
+    "@type": "WebSite",
+    "name": "Plant Virus Database Platform",
+    "url": "https://plantvirusdb.top/"
+   },
+   "publisher": {
+    "@type": "Organization",
+    "name": "Plant Virus Database Platform",
+    "url": "https://github.com/zhangwenda0518/plant_virus_db_pipeline"
+   },
+   "alternateName": "病毒浏览器帮助"
+  }
+ ]
+}
+</script>
 <!--#[/site-meta]-->
 </head><body class="resources-suite help-detail">
-<script src="/lib/site-nav.js?v=14"></script>
+<script src="/lib/site-nav.js?v=5a02d12ba383"></script>
 
 <div class="resource-head detail-title"><a class="back-help" href="/help/" data-zh="← 帮助文档" data-i18n="← Help &amp; Documentation|← 帮助文档">← Help &amp; Documentation</a><h1 data-i18n="Virus Explorer — Interactive Dashboard|Virus Explorer — 交互式数据浏览器">Virus Explorer</h1><p>Interactive multi-panel virus data exploration with 7 linked visualization panels</p></div>
 
 <div style="max-width:900px;margin:0 auto;padding:0 20px 16px">
-  <img src="/help/images/explorer.png" alt="Virus Explorer overview" style="width:100%;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.12);border:1px solid #d0d8e0">
+  <img src="/help/images/explorer.png" alt="Virus Explorer overview" style="height:auto;width:100%;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.12);border:1px solid #d0d8e0" width="1280" height="900" loading="lazy" decoding="async">
 </div>
 
 <div style="max-width:900px;margin:0 auto;padding:0 20px 8px">
-  <img src="/help/images/explorer_main.png" alt="Virus Explorer — Interactive Dashboard" style="width:100%;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.12);border:1px solid #d0d8e0;margin-bottom:4px">
+  <img src="/help/images/explorer_main.png" alt="Virus Explorer — Interactive Dashboard" style="height:auto;width:100%;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.12);border:1px solid #d0d8e0;margin-bottom:4px" width="1400" height="1451" loading="lazy" decoding="async">
   <p style="text-align:center;font-size:12px;color:#888;margin-bottom:12px">Virus Explorer — Interactive Dashboard</p>
 </div>
 
 <div class="wrap">
 
 <h2>Overview</h2>
-<p>Virus Explorer is an interactive viral data exploration tool built with Plotly Dash. It reads data from the Reference DB backend and provides 7 linked panels with multi-dimensional filtering by species, family/genus, and time range. All panel filters update synchronously in real time.</p>
+<p>Virus Explorer is an interactive tool for exploring the published Reference DB snapshot. It provides 7 linked panels with multi-dimensional filtering by species, family/genus, and time range. All panel filters update synchronously in real time.</p>
 
 <h2 data-i18n="Quick Start|快速开始">Quick Start</h2>
 <ol>

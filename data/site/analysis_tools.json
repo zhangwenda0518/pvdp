@@ -1,7 +1,7 @@
 {
   "schema": "pvdb-analysis-tools/1.0",
   "generated": "2026-12-17",
-  "data_version": "2026-12-07",
+  "data_version": "2026-12-21",
   "general": {
     "title": "General options and conventions",
     "title_zh": "通用选项与约定",
@@ -53,17 +53,17 @@
       },
       {
         "id": "version",
-        "title": "Schema and data versioning",
-        "title_zh": "Schema 与数据版本",
-        "body": "This registry is the single source of truth for tool metadata, parameters, execution contracts and output descriptions. It uses schema pvdb-analysis-tools/1.0, was generated on 2026-12-17 and refers to PVDP data version 2026-12-07. The three generated help pages (parameter-wiki.html, output-formats.html and api-tools.html) are rebuilt deterministically from data/site/analysis_tools.json; do not edit them by hand.",
-        "body_zh": "本注册表是工具元数据、参数、执行契约与输出说明的唯一来源。Schema 为 pvdb-analysis-tools/1.0，生成日期 2026-12-17，对应 PVDP 数据版本 2026-12-07。三个生成帮助页（parameter-wiki.html、output-formats.html、api-tools.html）均由 data/site/analysis_tools.json 确定性构建；请勿手工编辑。"
+        "title": "Data version and updates",
+        "title_zh": "数据版本与更新",
+        "body": "Analysis results are tied to a PVDP data snapshot, shown on the result page and recorded in the job manifest. When citing a result, include its data version together with the result page or job ID. Tools, their parameters and these help pages are updated together as the reference data changes.",
+        "body_zh": "分析结果对应一个 PVDP 数据快照，结果页会显示该版本，任务清单中也会记录。引用结果时，请同时注明数据版本以及结果页或任务 ID。工具、参数与这些帮助页会随参考数据一同更新。"
       },
       {
         "id": "interpretation",
         "title": "Interpretation boundary",
         "title_zh": "解读边界",
-        "body": "Every tool reports evidence bounded by its reference data and method. A similarity hit is not a diagnosis, a curated association is not field confirmation, a computational primer is not a validated assay, and a missing record in local datasets is not evidence of absence. Review the evidence_note of the selected tool before citing or acting on a result.",
-        "body_zh": "每个工具的结论都受其参考数据与方法边界约束。相似性命中不是诊断，人工整理的关联不是田间确认，计算设计的引物不是经验证的检测，本地数据集中缺少记录也不代表不存在。引用或依据结果行动前，请阅读所选工具的 evidence_note。"
+        "body": "Every tool reports evidence bounded by its reference data and method. A similarity hit is not a diagnosis, a curated association is not field confirmation, a computational primer is not a validated assay, and a missing record in local datasets is not evidence of absence. Read the interpretation boundary shown for the selected tool before citing or acting on a result.",
+        "body_zh": "每个工具的结论都受其参考数据与方法边界约束。相似性命中不是诊断，人工整理的关联不是田间确认，计算设计的引物不是经验证的检测，本地数据集中缺少记录也不代表不存在。引用或依据结果行动前，请阅读所选工具页面标明的解读边界。"
       }
     ],
     "conventions": [
@@ -145,7 +145,9 @@
       "example_input_url": "/examples/input/tmv_NC_001367.1.fasta",
       "example_output_url": "",
       "docs_anchor": "end_to_end",
-      "inputs": ["fasta"],
+      "inputs": [
+        "fasta"
+      ],
       "params": [
         {
           "key": "min_len",
@@ -203,7 +205,7 @@
           "label": "Minimum containment",
           "label_zh": "最小 containment",
           "type": "number",
-          "default": 0.30,
+          "default": 0.3,
           "min": 0,
           "max": 1,
           "step": 0.01,
@@ -278,77 +280,133 @@
         {
           "file": "manifest.json",
           "kind": "json",
-          "columns": ["job_id", "tool", "schema", "data_version", "created", "finished", "parameters", "input", "versions", "files"],
+          "columns": [
+            "job_id",
+            "tool",
+            "schema",
+            "data_version",
+            "created",
+            "finished",
+            "parameters",
+            "input",
+            "versions",
+            "files"
+          ],
           "description": "Run metadata, submitted parameters, input summary (records, total nt, sha256), data/tool versions and result-file inventory.",
           "description_zh": "运行元数据、提交参数、输入摘要（记录数、总 nt、sha256）、数据/工具版本与结果文件清单。"
         },
         {
           "file": "summary.tsv",
           "kind": "tsv",
-          "columns": ["key", "value"],
+          "columns": [
+            "key",
+            "value"
+          ],
           "description": "Flat key/value run summary (status, query_id, best hit, counts per block); matches the JSON summary array.",
           "description_zh": "扁平键/值运行摘要（status、query_id、最佳命中、各区块计数）；与 JSON summary 数组一致。"
         },
         {
           "file": "classification.json",
           "kind": "json",
-          "columns": ["query_id", "best_hit", "hits", "status", "confidence", "note"],
+          "columns": [
+            "query_id",
+            "best_hit",
+            "hits",
+            "status",
+            "confidence",
+            "note"
+          ],
           "description": "Best hit and ranked hits with k-mer containment, ICTV/NCBI species labels, family/genus/order and confidence status.",
           "description_zh": "最佳命中与排序命中，含 k-mer containment、ICTV/NCBI 物种标签、科/属/目与置信状态。"
         },
         {
           "file": "annotation.json",
           "kind": "json",
-          "columns": ["n_orfs", "top_orfs", "note"],
+          "columns": [
+            "n_orfs",
+            "top_orfs",
+            "note"
+          ],
           "description": "ORF count and top predicted ORFs (orf_id, start, end, strand, length_nt, length_aa) with an interpretation note.",
           "description_zh": "ORF 数量与主要预测 ORF（orf_id、start、end、strand、length_nt、length_aa）及解读说明。"
         },
         {
           "file": "host_vector.json",
           "kind": "json",
-          "columns": ["hosts", "vectors", "transmission", "note"],
+          "columns": [
+            "hosts",
+            "vectors",
+            "transmission",
+            "note"
+          ],
           "description": "Curated host and vector association counts by source, plus transmission rows (vector, mode, evidence_doi).",
           "description_zh": "按来源统计的策展宿主与媒介关联，以及传播行（vector、mode、evidence_doi）。"
         },
         {
           "file": "symptoms.json",
           "kind": "json",
-          "columns": ["diseases", "photo_count", "control_count", "note"],
+          "columns": [
+            "diseases",
+            "photo_count",
+            "control_count",
+            "note"
+          ],
           "description": "Linked disease entities with symptom lists and counts of symptom photos and control/detection records.",
           "description_zh": "关联疾病实体与症状列表，以及症状照片和防控/检测记录数量。"
         },
         {
           "file": "quarantine.json",
           "kind": "json",
-          "columns": ["n_rows", "jurisdictions", "note"],
+          "columns": [
+            "n_rows",
+            "jurisdictions",
+            "note"
+          ],
           "description": "Curated quarantine/regulatory jurisdiction rows (iso3, name, status_group, status_raw, source_url).",
           "description_zh": "策展的检疫/监管辖区行（iso3、name、status_group、status_raw、source_url）。"
         },
         {
           "file": "primers.json",
           "kind": "json",
-          "columns": ["n_pairs", "species_key", "rows", "note"],
+          "columns": [
+            "n_pairs",
+            "species_key",
+            "rows",
+            "note"
+          ],
           "description": "Detection primer candidates for the matched species (type, fwd, rev, pair_id) with a release-validation caveat.",
           "description_zh": "匹配物种的检测引物候选（type、fwd、rev、pair_id）及发布版本验证状态说明。"
         },
         {
           "file": "identity.json",
           "kind": "json",
-          "columns": ["top_hits", "method"],
+          "columns": [
+            "top_hits",
+            "method"
+          ],
           "description": "Top reference identity hits (accession, species, containment, jaccard, aligned_identity_pct) and the comparison method.",
           "description_zh": "前位参考同一性命中（accession、species、containment、jaccard、aligned_identity_pct）及比较方法。"
         },
         {
           "file": "phylogeny.json",
           "kind": "json",
-          "columns": ["newick", "tips", "method"],
+          "columns": [
+            "newick",
+            "tips",
+            "method"
+          ],
           "description": "Neighbour-joining Newick tree over the query and closest references, with tip list and method label.",
           "description_zh": "查询序列与最近参考序列的邻接 Newick 树，含叶节点列表与方法标签。"
         },
         {
           "file": "evidence.json",
           "kind": "json",
-          "columns": ["n_records", "records", "sources", "note"],
+          "columns": [
+            "n_records",
+            "records",
+            "sources",
+            "note"
+          ],
           "description": "Source-linked evidence records (id, species, dimension, value, quote, source_url, review_status) and the dataset/layer provenance list.",
           "description_zh": "带来源链接的证据记录（id、species、dimension、value、quote、source_url、review_status）及数据集/层溯源列表。"
         }
@@ -375,7 +433,10 @@
       "example_input_url": "",
       "example_output_url": "",
       "docs_anchor": "taxablast",
-      "inputs": ["fasta", "protein"],
+      "inputs": [
+        "fasta",
+        "protein"
+      ],
       "params": [
         {
           "key": "task",
@@ -388,11 +449,26 @@
           "step": null,
           "unit": "",
           "options": [
-            {"value": "blastn", "label": "blastn — nucleotide vs nucleotide (general)"},
-            {"value": "megablast", "label": "megablast — nucleotide vs nucleotide (close matches, fast)"},
-            {"value": "dc-megablast", "label": "dc-megablast — nucleotide vs nucleotide (divergent, slow)"},
-            {"value": "blastp", "label": "blastp — protein vs protein"},
-            {"value": "blastx", "label": "blastx — translated nucleotide vs protein"}
+            {
+              "value": "blastn",
+              "label": "blastn — nucleotide vs nucleotide (general)"
+            },
+            {
+              "value": "megablast",
+              "label": "megablast — nucleotide vs nucleotide (close matches, fast)"
+            },
+            {
+              "value": "dc-megablast",
+              "label": "dc-megablast — nucleotide vs nucleotide (divergent, slow)"
+            },
+            {
+              "value": "blastp",
+              "label": "blastp — protein vs protein"
+            },
+            {
+              "value": "blastx",
+              "label": "blastx — translated nucleotide vs protein"
+            }
           ],
           "help": "BLAST program: blastn (general nucleotide; default on the page), megablast (fast close nucleotide matches), dc-megablast (divergent nucleotide), blastp (protein query vs protein reference; upload protein FASTA) or blastx (translated nucleotide vs protein).",
           "help_zh": "BLAST 程序：blastn（常规核苷酸，页面默认）、megablast（快速近缘核苷酸）、dc-megablast（远缘核苷酸）、blastp（蛋白对蛋白，需上传蛋白 FASTA）或 blastx（核苷酸六框翻译对蛋白）。",
@@ -511,6 +587,677 @@
       "runtime_note_zh": " /taxablast/ 服务器任务。当前页面限制每次最多 100 条记录、总计 500 MB，串行执行，单任务超时 30 分钟，结果保留 3 天。任务也会显示在 /task-center/，可通过任务 ID 分享。"
     },
     {
+      "id": "virus_assembly",
+      "order": 25,
+      "category": "identify",
+      "name": "Virus Assembly",
+      "name_zh": "病毒组装",
+      "tagline": "Standalone browser-local de novo assembly of viral reads (FASTA/FASTQ, single or paired-end) with MEGAHIT-fast / SPAdes WASM. Load viral reads from Virus-Extract or your own files and send the resulting contigs to Virus-Identify, Consensus and Annotation.",
+      "tagline_zh": "独立的浏览器本地从头组装工具：用 MEGAHIT-fast / SPAdes WASM 将病毒 reads（FASTA/FASTQ，单端或双端）组装为 contigs。可自动载入 Virus-Extract 的病毒 reads 或自选文件，产出 contigs 可送入 Virus-Identify、Consensus 与 Annotation。",
+      "kind": "browser",
+      "launch_url": "/tools/virus-assembly/",
+      "help_url": "/help/index.html",
+      "example_input_url": "/tools/virus-assembly/examples/demo_R1.fastq.gz",
+      "example_output_url": "/tools/virus-assembly/examples/expected_summary.json",
+      "docs_anchor": "virus_assembly",
+      "inputs": [
+        "fastq",
+        "fasta"
+      ],
+      "params": [
+        {
+          "key": "sample_pct",
+          "label": "Sample percentage",
+          "label_zh": "抽样比例",
+          "type": "number",
+          "default": 100,
+          "min": 1,
+          "max": 100,
+          "step": 1,
+          "unit": "",
+          "options": [],
+          "help": "Deterministic index-based subsample percentage (1-100); R1/R2 stay paired.",
+          "help_zh": "按记录索引确定性抽样百分比（1-100）；R1/R2 保持配对。",
+          "advanced": false,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "max_pairs",
+          "label": "Max pairs/reads",
+          "label_zh": "最大 reads 数",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 5000000,
+          "step": 1,
+          "unit": "",
+          "options": [],
+          "help": "Stop after this many pairs (paired) or reads (single-end); 0 = unlimited.",
+          "help_zh": "最多处理的对数（双端）或 reads 数（单端）；0 不限。",
+          "advanced": false,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "assembler",
+          "label": "Assembler",
+          "label_zh": "组装引擎",
+          "type": "select",
+          "default": "megahit_fast",
+          "min": null,
+          "max": null,
+          "step": null,
+          "unit": "",
+          "options": [
+            {
+              "value": "megahit_fast",
+              "label": "MEGAHIT-fast (pipeline, default)"
+            },
+            {
+              "value": "spades",
+              "label": "SPAdes 4.2.0 (wasm64, multi-mode)"
+            }
+          ],
+          "help": "De novo assembler: MEGAHIT-fast unified pipeline (default) or SPAdes 4.2.0 wasm64.",
+          "help_zh": "从头组装引擎：MEGAHIT-fast 统一 pipeline（默认）或 SPAdes 4.2.0 wasm64。",
+          "advanced": false,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "spades_mode",
+          "label": "SPAdes mode",
+          "label_zh": "SPAdes 模式",
+          "type": "select",
+          "default": "isolate",
+          "min": null,
+          "max": null,
+          "step": null,
+          "unit": "",
+          "options": [
+            {
+              "value": "isolate",
+              "label": "isolate"
+            },
+            {
+              "value": "rna",
+              "label": "rna"
+            },
+            {
+              "value": "rnaviral",
+              "label": "rnaviral"
+            },
+            {
+              "value": "metaviral",
+              "label": "metaviral"
+            }
+          ],
+          "help": "SPAdes pipeline mode (isolate, rna, rnaviral, or metaviral).",
+          "help_zh": "SPAdes 流程模式（isolate、rna、rnaviral 或 metaviral）。",
+          "advanced": false,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "threads",
+          "label": "Threads",
+          "label_zh": "线程数",
+          "type": "number",
+          "default": 4,
+          "min": 1,
+          "max": 8,
+          "step": 1,
+          "unit": "",
+          "options": [],
+          "help": "Worker threads passed to the assembler (Browsers cap effective threads by hardware concurrency).",
+          "help_zh": "传给组装器的线程数（浏览器受硬件并发限制）。",
+          "advanced": false,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "kmers",
+          "label": "k-mer list",
+          "label_zh": "k-mer 列表",
+          "type": "text",
+          "default": "",
+          "min": null,
+          "max": null,
+          "step": null,
+          "unit": "",
+          "options": [],
+          "help": "Optional comma-separated k-mer sizes (e.g. 21,33,55); empty = assembler automatic selection.",
+          "help_zh": "可选的逗号分隔 k-mer 大小（如 21,33,55）；留空 = 组装器自动选择。",
+          "advanced": false,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "min_count",
+          "label": "MEGAHIT min count",
+          "label_zh": "MEGAHIT 最小计数",
+          "type": "number",
+          "default": 2,
+          "min": 1,
+          "max": 100,
+          "step": 1,
+          "unit": "",
+          "options": [],
+          "help": "Minimum k-mer multiplicity for MEGAHIT-fast.",
+          "help_zh": "MEGAHIT-fast 的最小 k-mer 计数。",
+          "advanced": false,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "min_contig_len",
+          "label": "Minimum contig length",
+          "label_zh": "最小 contig 长度",
+          "type": "number",
+          "default": 200,
+          "min": 50,
+          "max": 100000,
+          "step": 1,
+          "unit": "",
+          "options": [],
+          "help": "Minimum contig length retained in MEGAHIT/SPAdes outputs.",
+          "help_zh": "MEGAHIT/SPAdes 输出保留的最小 contig 长度。",
+          "advanced": false,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "max_tip_len",
+          "label": "MEGAHIT max tip length",
+          "label_zh": "MEGAHIT 最大 tip 长度",
+          "type": "number",
+          "default": -1,
+          "min": -1,
+          "max": 100000,
+          "step": 1,
+          "unit": "",
+          "options": [],
+          "help": "MEGAHIT --max_tip_len (-1 = automatic).",
+          "help_zh": "MEGAHIT --max_tip_len（-1 自动）。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "prune_level",
+          "label": "MEGAHIT prune level",
+          "label_zh": "MEGAHIT 修剪级别",
+          "type": "number",
+          "default": 2,
+          "min": 0,
+          "max": 10,
+          "step": 1,
+          "unit": "",
+          "options": [],
+          "help": "MEGAHIT --prune_level (0-10).",
+          "help_zh": "MEGAHIT --prune_level（0-10）。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "prune_depth",
+          "label": "MEGAHIT prune depth",
+          "label_zh": "MEGAHIT 修剪深度",
+          "type": "number",
+          "default": 2,
+          "min": 0,
+          "max": 100,
+          "step": 0.1,
+          "unit": "",
+          "options": [],
+          "help": "MEGAHIT --min_depth (prune depth).",
+          "help_zh": "MEGAHIT --min_depth（修剪深度）。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "bubble_level",
+          "label": "MEGAHIT bubble level",
+          "label_zh": "MEGAHIT bubble 级别",
+          "type": "number",
+          "default": 2,
+          "min": 0,
+          "max": 10,
+          "step": 1,
+          "unit": "",
+          "options": [],
+          "help": "MEGAHIT --bubble_level.",
+          "help_zh": "MEGAHIT --bubble_level。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "merge_len",
+          "label": "MEGAHIT merge length",
+          "label_zh": "MEGAHIT 合并长度",
+          "type": "number",
+          "default": 20,
+          "min": 0,
+          "max": 1000,
+          "step": 1,
+          "unit": "",
+          "options": [],
+          "help": "MEGAHIT --merge_len.",
+          "help_zh": "MEGAHIT --merge_len。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "merge_similar",
+          "label": "MEGAHIT merge similarity",
+          "label_zh": "MEGAHIT 合并相似度",
+          "type": "number",
+          "default": 0.95,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "unit": "",
+          "options": [],
+          "help": "MEGAHIT --merge_similar (0-1).",
+          "help_zh": "MEGAHIT --merge_similar（0-1）。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "disconnect_ratio",
+          "label": "MEGAHIT disconnect ratio",
+          "label_zh": "MEGAHIT 断开比例",
+          "type": "number",
+          "default": 0.1,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "unit": "",
+          "options": [],
+          "help": "MEGAHIT --disconnect_ratio (0-1).",
+          "help_zh": "MEGAHIT --disconnect_ratio（0-1）。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "low_local_ratio",
+          "label": "MEGAHIT low local ratio",
+          "label_zh": "MEGAHIT 低局部比例",
+          "type": "number",
+          "default": 0.2,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "unit": "",
+          "options": [],
+          "help": "MEGAHIT --low_local_ratio (0-1).",
+          "help_zh": "MEGAHIT --low_local_ratio（0-1）。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "cleaning_rounds",
+          "label": "MEGAHIT cleaning rounds",
+          "label_zh": "MEGAHIT 清理轮数",
+          "type": "number",
+          "default": 5,
+          "min": 1,
+          "max": 20,
+          "step": 1,
+          "unit": "",
+          "options": [],
+          "help": "MEGAHIT --cleaning_rounds.",
+          "help_zh": "MEGAHIT --cleaning_rounds。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "spades_disable_rr",
+          "label": "SPAdes disable RR",
+          "label_zh": "SPAdes 关闭 RR",
+          "type": "checkbox",
+          "default": false,
+          "min": null,
+          "max": null,
+          "step": null,
+          "unit": "",
+          "options": [],
+          "help": "Pass disableRR=true to the SPAdes driver (--disable-rr).",
+          "help_zh": "向 SPAdes 驱动传 disableRR=true（--disable-rr）。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "spades_cov_cutoff",
+          "label": "SPAdes coverage cutoff",
+          "label_zh": "SPAdes 覆盖度阈值",
+          "type": "text",
+          "default": "off",
+          "min": null,
+          "max": null,
+          "step": null,
+          "unit": "",
+          "options": [],
+          "help": "SPAdes --cov-cutoff: off, auto, or a positive number.",
+          "help_zh": "SPAdes --cov-cutoff：off、auto 或正数。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "spades_strand",
+          "label": "SPAdes strand specificity",
+          "label_zh": "SPAdes 链特异性",
+          "type": "text",
+          "default": "",
+          "min": null,
+          "max": null,
+          "step": null,
+          "unit": "",
+          "options": [],
+          "help": "SPAdes --ss value for RNA mode: fr or rf (empty = no strand specificity).",
+          "help_zh": "RNA 模式的 SPAdes --ss 值：fr 或 rf（留空 = 无链特异性）。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        }
+      ],
+      "submit": {
+        "mode": "launch",
+        "launch_url": "/tools/virus-assembly/",
+        "copies_fasta": false,
+        "note": "Standalone browser-local assembly tool: select viral reads (FASTA/FASTQ) directly on the tool page, or load viral reads exported by Virus-Extract from the browser workspace. Nothing is uploaded and no unified server job endpoint is used."
+      },
+      "outputs": [
+        {
+          "file": "assembly.fasta",
+          "kind": "fasta",
+          "description": "De novo assembled viral contigs from MEGAHIT-fast/SPAdes WASM.",
+          "description_zh": "由 MEGAHIT-fast/SPAdes WASM 从头组装的病毒 contigs。"
+        },
+        {
+          "file": "assembly_graph.gfa",
+          "kind": "gfa",
+          "description": "Assembly graph in GFA format (SPAdes).",
+          "description_zh": "GFA 格式组装图（SPAdes）。"
+        },
+        {
+          "file": "summary.json",
+          "kind": "json",
+          "description": "Structured run summary (inputs, assembler, preset and assembly stats).",
+          "description_zh": "结构化运行摘要（输入、组装引擎、预设与组装统计）。"
+        },
+        {
+          "file": "run_summary.tsv",
+          "kind": "tsv",
+          "description": "Key/value run summary table.",
+          "description_zh": "键值式运行摘要表。"
+        },
+        {
+          "file": "log.txt",
+          "kind": "text",
+          "description": "Assembly run log.",
+          "description_zh": "组装过程运行日志。"
+        }
+      ],
+      "output_tree": "virus_assembly/\n├── assembly.fasta\n├── assembly_graph.gfa\n├── summary.json\n├── run_summary.tsv\n└── log.txt\n",
+      "evidence_note": "Browser-local WASM output; assembly is de novo (MEGAHIT-fast/SPAdes WASM) from viral reads. Verify contigs with Virus-Identify/Consensus/Annotation before biological claims.",
+      "evidence_note_zh": "浏览器本地 WASM 结果；组装为基于病毒 reads 的从头组装（MEGAHIT-fast/SPAdes WASM）。生物学结论前请用 Virus-Identify/Consensus/Annotation 复核 contigs。",
+      "runtime_note": "Runs locally in the browser (MEGAHIT-fast/SPAdes WASM). Large inputs should be subsampled (sample_pct/max_pairs). For raw reads, first extract viral reads with Virus-Extract.",
+      "runtime_note_zh": "在浏览器本地运行（MEGAHIT-fast/SPAdes WASM）。大样本请用 sample_pct/max_pairs 抽样；原始 reads 请先用 Virus-Extract 提取病毒 reads。"
+    },
+    {
+      "id": "virus_extract",
+      "order": 26,
+      "category": "identify",
+      "name": "Virus-Extract (Kun-peng WASM)",
+      "name_zh": "病毒序列提取（Kun-peng WASM）",
+      "tagline": "Browser-local Kun-peng WASM classification/extraction of viral reads with optional read QC/preprocessing, interactive sunburst/Sankey charts and a statistical report; no assembly step. Outputs viral reads (FASTA) ready for Virus-Identify, Consensus, ORFANN or Virus Assembly.",
+      "tagline_zh": "浏览器本地用 Kun-peng WASM 分类并提取病毒 reads，可选读段 QC/预处理，提供旭日图、桑基图和统计报告，不含组装；输出病毒 reads（FASTA），可送入 Virus-Identify、Consensus、ORFANN 或 Virus Assembly。",
+      "kind": "browser",
+      "launch_url": "/tools/virus-extract/",
+      "help_url": "/help/index.html",
+      "example_input_url": "/tools/virus-assembly/examples/demo_R1.fastq.gz",
+      "example_output_url": "/tools/virus-assembly/examples/expected/viral_R1.fa",
+      "docs_anchor": "virus_extract",
+      "inputs": [
+        "fastq",
+        "fasta"
+      ],
+      "params": [
+        {
+          "key": "preprocess",
+          "label": "Read QC / preprocessing",
+          "label_zh": "读段 QC / 预处理",
+          "type": "checkbox",
+          "default": false,
+          "min": null,
+          "max": null,
+          "step": null,
+          "unit": "",
+          "options": [],
+          "help": "Run browser read QC/preprocessing before classification (fastprep-rs-compatible option subset: adapter trim, quality trim, min length, N/low-quality filter, complexity filter, duplicate removal).",
+          "help_zh": "分类前在浏览器内执行读段 QC/预处理（fastprep-rs 兼容选项子集：去接头、质量修剪、最短长度、N/低质量过滤、复杂度过滤、去重）。",
+          "advanced": false,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "prep_qtrim",
+          "label": "Quality trim threshold",
+          "label_zh": "质量修剪阈值",
+          "type": "number",
+          "default": 10,
+          "min": 0,
+          "max": 60,
+          "step": 1,
+          "unit": "",
+          "options": [],
+          "help": "Phred quality trim threshold for preprocessing (0 disables quality trimming).",
+          "help_zh": "预处理的质量修剪 Phred 阈值（0 关闭）。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "prep_minlen",
+          "label": "Minimum read length",
+          "label_zh": "最短读长",
+          "type": "number",
+          "default": 50,
+          "min": 1,
+          "max": 10000,
+          "step": 1,
+          "unit": "",
+          "options": [],
+          "help": "Pair-synchronized minimum read length after preprocessing.",
+          "help_zh": "预处理后双端同步的最短读长。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "prep_adapters",
+          "label": "Trim adapters",
+          "label_zh": "去接头",
+          "type": "checkbox",
+          "default": true,
+          "min": null,
+          "max": null,
+          "step": null,
+          "unit": "",
+          "options": [],
+          "help": "Remove built-in Illumina adapter sequences during preprocessing.",
+          "help_zh": "预处理时切除内置 Illumina 接头序列。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "prep_dedupe",
+          "label": "Remove PCR duplicates",
+          "label_zh": "去 PCR 重复",
+          "type": "checkbox",
+          "default": true,
+          "min": null,
+          "max": null,
+          "step": null,
+          "unit": "",
+          "options": [],
+          "help": "Remove exact duplicate read pairs after trimming.",
+          "help_zh": "修剪后去除完全相同的 read 对。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "prep_entropy",
+          "label": "Filter low-complexity reads",
+          "label_zh": "低复杂度过滤",
+          "type": "checkbox",
+          "default": false,
+          "min": null,
+          "max": null,
+          "step": null,
+          "unit": "",
+          "options": [],
+          "help": "Enable low-complexity (k-mer entropy) filtering during preprocessing.",
+          "help_zh": "启用低复杂度（k-mer 熵）过滤。",
+          "advanced": true,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "sample_pct",
+          "label": "Sample percentage",
+          "label_zh": "抽样比例",
+          "type": "number",
+          "default": 100,
+          "min": 1,
+          "max": 100,
+          "step": 1,
+          "unit": "",
+          "options": [],
+          "help": "Deterministic index-based subsample percentage (1-100); R1/R2 stay paired.",
+          "help_zh": "按记录索引确定性抽样百分比（1-100）；R1/R2 保持配对。",
+          "advanced": false,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "max_pairs",
+          "label": "Max pairs/reads",
+          "label_zh": "最大 reads 数",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 5000000,
+          "step": 1,
+          "unit": "",
+          "options": [],
+          "help": "Stop after this many pairs (paired) or reads (single-end); 0 = unlimited.",
+          "help_zh": "最多处理的对数（双端）或 reads 数（单端）；0 不限。",
+          "advanced": false,
+          "affects_runtime": true,
+          "local_only": true
+        },
+        {
+          "key": "already_viral",
+          "label": "Input already viral reads",
+          "label_zh": "输入已是病毒 reads",
+          "type": "checkbox",
+          "default": false,
+          "min": null,
+          "max": null,
+          "step": null,
+          "unit": "",
+          "options": [],
+          "help": "Skip Kun-peng classification/extraction and treat all input records as viral reads.",
+          "help_zh": "跳过 Kun-peng 鉴定/提取，直接把全部输入当作病毒 reads。",
+          "advanced": false,
+          "affects_runtime": true,
+          "local_only": true
+        }
+      ],
+      "submit": {
+        "mode": "launch",
+        "launch_url": "/tools/virus-extract/",
+        "copies_fasta": false,
+        "note": "Browser-local WASM tool: select raw FASTQ/FASTA reads (single-end or paired-end R1/R2) directly on the tool page. Nothing is uploaded and no unified server job endpoint is used."
+      },
+      "outputs": [
+        {
+          "file": "viral_R1.fa",
+          "kind": "fasta",
+          "description": "Extracted viral reads (R1) in FASTA format.",
+          "description_zh": "提取出的病毒 reads（R1）FASTA。"
+        },
+        {
+          "file": "viral_R2.fa",
+          "kind": "fasta",
+          "description": "Extracted viral reads (R2) in FASTA format.",
+          "description_zh": "提取出的病毒 reads（R2）FASTA。"
+        },
+        {
+          "file": "viral.fa",
+          "kind": "fasta",
+          "description": "Extracted viral reads (single-end) in FASTA format.",
+          "description_zh": "提取出的病毒 reads（单端）FASTA。"
+        },
+        {
+          "file": "qc.json",
+          "kind": "json",
+          "description": "Read QC/preprocessing statistics when preprocessing is enabled.",
+          "description_zh": "启用预处理时的读段 QC/预处理统计。"
+        },
+        {
+          "file": "taxid_counts.tsv",
+          "kind": "tsv",
+          "description": "Per-taxid counts of extracted viral reads.",
+          "description_zh": "提取病毒 reads 的逐 taxid 计数。"
+        },
+        {
+          "file": "classification_report.tsv",
+          "kind": "tsv",
+          "description": "Statistical extraction report: input/QC/sampling/classification metrics plus the ranked viral taxa table.",
+          "description_zh": "提取统计报告：输入、QC、抽样、分类指标与病毒 taxa 排名表。"
+        },
+        {
+          "file": "summary.json",
+          "kind": "json",
+          "description": "Structured run summary (inputs, preprocessing, classification and chart-ready counts).",
+          "description_zh": "结构化运行摘要（输入、预处理、分类统计及图表所需计数）。"
+        },
+        {
+          "file": "run_summary.tsv",
+          "kind": "tsv",
+          "description": "Key/value run summary table.",
+          "description_zh": "键值式运行摘要表。"
+        },
+        {
+          "file": "log.txt",
+          "kind": "text",
+          "description": "Run log including extraction messages.",
+          "description_zh": "运行日志（含提取消息）。"
+        }
+      ],
+      "output_tree": "virus_extract/\n├── viral_R1.fa\n├── viral_R2.fa\n├── viral.fa\n├── qc.json\n├── taxid_counts.tsv\n├── classification_report.tsv\n├── summary.json\n├── run_summary.tsv\n└── log.txt\n",
+      "evidence_note": "Browser-local WASM output; Kun-peng read-level taxonomy classification/extraction only (no assembly). Extracted reads are candidate viral reads; confirm taxonomy and assemble/verify before biological claims.",
+      "evidence_note_zh": "浏览器本地 WASM 结果；仅 Kun-peng read 级分类/提取（不含组装）。提取出的 reads 为候选病毒 reads，生物学结论前请先确认分类并组装/复核。",
+      "runtime_note": "Runs locally in the browser (Kun-peng WASM, ~65 MB database); streaming preprocessing/classification keeps memory bounded. Large inputs should be subsampled (sample_pct/max_pairs). Nothing is uploaded.",
+      "runtime_note_zh": "在浏览器本地运行（Kun-peng WASM，约 65 MB 数据库）；流式预处理/分类控制内存。大样本请用 sample_pct/max_pairs 抽样。数据不上传。"
+    },
+    {
       "id": "identify",
       "order": 30,
       "category": "identify",
@@ -524,7 +1271,9 @@
       "example_input_url": "",
       "example_output_url": "",
       "docs_anchor": "identify",
-      "inputs": ["fasta"],
+      "inputs": [
+        "fasta"
+      ],
       "params": [],
       "submit": {
         "mode": "launch",
@@ -584,7 +1333,9 @@
       "example_input_url": "",
       "example_output_url": "",
       "docs_anchor": "orfann",
-      "inputs": ["fasta"],
+      "inputs": [
+        "fasta"
+      ],
       "params": [
         {
           "key": "min_aa",
@@ -597,11 +1348,26 @@
           "step": null,
           "unit": "",
           "options": [
-            {"value": "30", "label": "30 aa (workbench default; recommended for plant viruses)"},
-            {"value": "50", "label": "50 aa"},
-            {"value": "100", "label": "100 aa"},
-            {"value": "150", "label": "150 aa"},
-            {"value": "300", "label": "300 aa"}
+            {
+              "value": "30",
+              "label": "30 aa (workbench default; recommended for plant viruses)"
+            },
+            {
+              "value": "50",
+              "label": "50 aa"
+            },
+            {
+              "value": "100",
+              "label": "100 aa"
+            },
+            {
+              "value": "150",
+              "label": "150 aa"
+            },
+            {
+              "value": "300",
+              "label": "300 aa"
+            }
           ],
           "help": "ORFs shorter than this amino-acid length are not output. The current workbench defaults to 30 aa for plant viruses; lowering the value improves recall for small proteins but raises false positives.",
           "help_zh": "短于该氨基酸长度的 ORF 不会输出。当前工作台对植物病毒默认 30 aa；降低该值可提高小蛋白召回率，但会增加假阳性。",
@@ -620,8 +1386,14 @@
           "step": null,
           "unit": "",
           "options": [
-            {"value": "ATG,GTG,TTG", "label": "ATG, GTG, TTG (recommended; covers non-ATG starts)"},
-            {"value": "ATG", "label": "ATG only (strict)"}
+            {
+              "value": "ATG,GTG,TTG",
+              "label": "ATG, GTG, TTG (recommended; covers non-ATG starts)"
+            },
+            {
+              "value": "ATG",
+              "label": "ATG only (strict)"
+            }
           ],
           "help": "Allowed start codons. ATG, GTG, TTG is the current workbench default and covers the non-ATG starts used by some plant viruses; ATG only is stricter.",
           "help_zh": "允许的起始密码子。ATG, GTG, TTG 是当前工作台默认值，覆盖部分植物病毒使用的非 ATG 起始；仅 ATG 更严格。",
@@ -712,7 +1484,9 @@
       "example_input_url": "",
       "example_output_url": "",
       "docs_anchor": "primers",
-      "inputs": ["fasta"],
+      "inputs": [
+        "fasta"
+      ],
       "params": [],
       "submit": {
         "mode": "launch",
@@ -741,11 +1515,61 @@
       "runtime_note_zh": "向导中仅启动：引物数据库是交互式检索/设计服务器页面，并非 FASTA 任务端点。向导会尽力把 FASTA 复制到剪贴板，并在新标签页打开 /primers/；请在该页输入病毒名称检索。稳定的批量导出为 GET /api/all_primers?format=csv。"
     },
     {
+      "id": "virus_primer",
+      "order": 55,
+      "category": "design",
+      "name": "Virus-Primer (Primer Design)",
+      "name_zh": "病毒引物设计（Virus-Primer）",
+      "tagline": "Standalone online primer design: PCR, qPCR (with probe), LAMP six-primer sets, degenerate, tiled and consensus primers from FASTA or a known plant-virus species.",
+      "tagline_zh": "独立在线引物设计：从上传/粘贴的 FASTA 或已知植物病毒物种设计 PCR、qPCR（含探针）、LAMP 六引物组、简并、平铺与共识引物。",
+      "kind": "server",
+      "launch_url": "/primers/design",
+      "help_url": "/help/primers.html",
+      "example_input_url": "",
+      "example_output_url": "",
+      "docs_anchor": "virus_primer",
+      "inputs": [
+        "fasta"
+      ],
+      "params": [],
+      "submit": {
+        "mode": "launch",
+        "launch_url": "/primers/design",
+        "copies_fasta": true,
+        "note": "Standalone primer-design page (server-rendered), not a unified FASTA job endpoint; the wizard copies FASTA to the clipboard (best-effort) and opens /primers/design in a new tab, where it can be pasted into Paste Sequences or uploaded as a FASTA file."
+      },
+      "outputs": [
+        {
+          "file": "design_results.tsv",
+          "kind": "tsv",
+          "description": "Primer candidates table exported from the design results panel (TSV / JSON / FASTA downloads).",
+          "description_zh": "设计结果面板导出的引物候选表格（支持 TSV / JSON / FASTA 下载）。"
+        },
+        {
+          "file": "design_results.fasta",
+          "kind": "fasta",
+          "description": "Primer and probe sequences exported from the design results panel as FASTA.",
+          "description_zh": "从设计结果面板按 FASTA 导出的引物与探针序列。"
+        },
+        {
+          "file": "design_results.json",
+          "kind": "json",
+          "description": "Complete design result records (coordinates, Tm, GC%, penalty/score, mode-specific fields) as JSON.",
+          "description_zh": "完整设计结果记录（坐标、Tm、GC%、罚分/评分及模式特有字段）的 JSON 导出。"
+        }
+      ],
+      "output_tree": "primer_design/\n├── design_results.tsv\n├── design_results.fasta\n└── design_results.json",
+      "evidence_note": "Primer candidates are computational designs (Primer3 / varVAMP / Olivar / LAMP / VHIRPrimerLab) and must be validated in the laboratory; a high score is a ranking, not wet-lab evidence.",
+      "evidence_note_zh": "引物候选属于计算设计（Primer3 / varVAMP / Olivar / LAMP / VHIRPrimerLab），必须在实验室验证；评分只是排序，不代表湿实验证据。",
+      "runtime_note": "Launch-only in the wizard: primer design runs on its own page /primers/design (six modes: PCR, qPCR, LAMP, degenerate, tiled, consensus). The wizard copies FASTA to the clipboard (best-effort) and opens the page in a new tab; paste it into Paste Sequences or upload the file there, set parameters on that page, and download JSON/TSV/FASTA results. Job history is available in Task Center.",
+      "runtime_note_zh": "向导中仅启动：引物设计在独立页面 /primers/design 运行（六种模式：PCR、qPCR、LAMP、简并、平铺、共识）。向导会尽力把 FASTA 复制到剪贴板并在新标签页打开该页；请粘贴到“Paste Sequences”或上传文件，在页面内设置参数并下载 JSON/TSV/FASTA 结果。任务历史可在任务中心查看。"
+    },
+    {
       "id": "evolution",
       "order": 60,
       "category": "evolve",
-      "name": "Virus-Evolution (TreeTime)",
-      "name_zh": "病毒进化（TreeTime）",
+      "name": "Virus-Evolution",
+      "name_zh": "病毒进化",
       "tagline": "Submit a strain FASTA for alignment, FastTree phylogeny, mutation table and optional TreeTime dating/phylogeography.",
       "tagline_zh": "提交毒株 FASTA，完成比对、FastTree 系统发育、变异表及可选 TreeTime 定年/系统地理分析。",
       "kind": "server",
@@ -754,7 +1578,9 @@
       "example_input_url": "",
       "example_output_url": "",
       "docs_anchor": "evolution",
-      "inputs": ["fasta"],
+      "inputs": [
+        "fasta"
+      ],
       "params": [
         {
           "key": "treetime",
@@ -784,10 +1610,22 @@
           "step": null,
           "unit": "",
           "options": [
-            {"value": "region", "label": "region"},
-            {"value": "species", "label": "species"},
-            {"value": "host", "label": "host"},
-            {"value": "genus", "label": "genus"}
+            {
+              "value": "region",
+              "label": "region"
+            },
+            {
+              "value": "species",
+              "label": "species"
+            },
+            {
+              "value": "host",
+              "label": "host"
+            },
+            {
+              "value": "genus",
+              "label": "genus"
+            }
           ],
           "help": "Metadata field used for TreeTime mugration / migration analysis: geographic region (default), host, species or genus. Only used when TreeTime is enabled and metadata contains the field.",
           "help_zh": "用于 TreeTime mugration / 迁移分析的元数据字段：地理区域（默认）、host、species 或 genus。仅在启用 TreeTime 且元数据包含该字段时使用。",
@@ -845,7 +1683,20 @@
         {
           "file": "metadata.tsv",
           "kind": "tsv",
-          "columns": ["name", "species", "family", "genus", "segment", "date", "year", "date_source", "country", "geo_location", "host", "molecule"],
+          "columns": [
+            "name",
+            "species",
+            "family",
+            "genus",
+            "segment",
+            "date",
+            "year",
+            "date_source",
+            "country",
+            "geo_location",
+            "host",
+            "molecule"
+          ],
           "description": "Per-sequence metadata table (taxonomy, date, region/country, host, molecule) used for dating and grouping.",
           "description_zh": "逐序列元数据表（分类、日期、地区/国家、宿主、分子类型），用于定年与分组。"
         },
@@ -923,7 +1774,7 @@
       "order": 70,
       "category": "compare",
       "name": "Sequence Demarcation (SDT)",
-      "name_zh": "序列分界工具（SDT）",
+      "name_zh": "序列分界（SDT）",
       "tagline": "Browser-local pairwise identity matrix, demarcation clusters and UPGMA/NJ dendrogram from nucleotide or codon-aligned sequences.",
       "tagline_zh": "浏览器本地计算核苷酸或按密码子比对序列的两两同一性矩阵、分界聚类与 UPGMA/NJ 树。",
       "kind": "browser",
@@ -932,7 +1783,9 @@
       "example_input_url": "",
       "example_output_url": "",
       "docs_anchor": "sdt",
-      "inputs": ["fasta"],
+      "inputs": [
+        "fasta"
+      ],
       "params": [
         {
           "key": "mode",
@@ -945,9 +1798,18 @@
           "step": null,
           "unit": "",
           "options": [
-            {"value": "sdt", "label": "SDT pairwise (MUSCLE wasm)"},
-            {"value": "prealigned", "label": "Pre-aligned nt (no MSA)"},
-            {"value": "codon", "label": "Codon-aligned nt+aa (BioAider-compatible)"}
+            {
+              "value": "sdt",
+              "label": "SDT pairwise (MUSCLE wasm)"
+            },
+            {
+              "value": "prealigned",
+              "label": "Pre-aligned nt (no MSA)"
+            },
+            {
+              "value": "codon",
+              "label": "Codon-aligned nt+aa (BioAider-compatible)"
+            }
           ],
           "help": "Analysis mode on the tool page: SDT pairwise (default; aligns every pair with MUSCLE wasm), Pre-aligned nt (computes identity directly on an existing nucleotide alignment without re-running MSA), or Codon-aligned nt+aa (codon-aligned coding sequences; outputs BioAider-compatible nt/aa matrices).",
           "help_zh": "工具页分析模式：SDT pairwise（默认，用 MUSCLE wasm 两两比对）、Pre-aligned nt（直接计算已有核苷酸比对的同一性，不重跑 MSA）或 Codon-aligned nt+aa（按密码子比对的编码序列，输出 BioAider 兼容 nt/aa 矩阵）。",
@@ -983,8 +1845,14 @@
           "step": null,
           "unit": "",
           "options": [
-            {"value": "nj", "label": "NJ order (display only)"},
-            {"value": "input", "label": "Input order"}
+            {
+              "value": "nj",
+              "label": "NJ order (display only)"
+            },
+            {
+              "value": "input",
+              "label": "Input order"
+            }
           ],
           "help": "Display order of rows and columns: NJ order (default; display only) or input order.",
           "help_zh": "行列显示顺序：NJ 顺序（默认，仅用于显示）或输入顺序。",
@@ -997,7 +1865,7 @@
         "mode": "launch",
         "launch_url": "/tools/sdt/",
         "copies_fasta": true,
-        "note": "Browser-local WASM tool; no unified job endpoint exists. The wizard copies FASTA to the clipboard (best-effort) and opens /tools/sdt/ in a new tab."
+        "note": "Browser-local WASM tool; no unified job endpoint exists. The wizard stages FASTA for automatic prefill on /tools/sdt/ and copies it to the clipboard as a fallback."
       },
       "outputs": [
         {
@@ -1069,7 +1937,9 @@
       "example_input_url": "",
       "example_output_url": "",
       "docs_anchor": "phylo",
-      "inputs": ["fasta"],
+      "inputs": [
+        "fasta"
+      ],
       "params": [
         {
           "key": "tree_method",
@@ -1082,8 +1952,14 @@
           "step": null,
           "unit": "",
           "options": [
-            {"value": "fasttree", "label": "FastTree (GTR+Gamma, wasm)"},
-            {"value": "nj", "label": "NJ quick tree"}
+            {
+              "value": "fasttree",
+              "label": "FastTree (GTR+Gamma, wasm)"
+            },
+            {
+              "value": "nj",
+              "label": "NJ quick tree"
+            }
           ],
           "help": "Tree inference: FastTree (GTR+Gamma, wasm; default) or a quick NJ tree built in JavaScript. For publication-grade double-precision FastTree, run the native upstream pipeline.",
           "help_zh": "建树方法：FastTree（GTR+Gamma，wasm，默认）或 JavaScript 快速 NJ 树。需要发表级双精度 FastTree 时请运行原生上游流程。",
@@ -1102,8 +1978,14 @@
           "step": null,
           "unit": "",
           "options": [
-            {"value": "trimal", "label": "trimAl wasm (-gt 0.8 -st 0.005)"},
-            {"value": "gap", "label": "Gap filter only"}
+            {
+              "value": "trimal",
+              "label": "trimAl wasm (-gt 0.8 -st 0.005)"
+            },
+            {
+              "value": "gap",
+              "label": "Gap filter only"
+            }
           ],
           "help": "Alignment trimming: trimAl wasm (-gt 0.8 -st 0.005; default) or a gap filter only.",
           "help_zh": "比对修剪：trimAl wasm（-gt 0.8 -st 0.005，默认）或仅空位过滤。",
@@ -1133,7 +2015,7 @@
         "mode": "launch",
         "launch_url": "/tools/phylo/",
         "copies_fasta": true,
-        "note": "Browser-local WASM tool; no unified job endpoint exists. The wizard copies FASTA to the clipboard (best-effort) and opens /tools/phylo/ in a new tab."
+        "note": "Browser-local WASM tool; no unified job endpoint exists. The wizard stages FASTA for automatic prefill on /tools/phylo/ and copies it to the clipboard as a fallback."
       },
       "outputs": [
         {
@@ -1165,8 +2047,8 @@
       "id": "consensus",
       "order": 90,
       "category": "compare",
-      "name": "Consensus Genome (Sequence Tools)",
-      "name_zh": "共识基因组（序列工具）",
+      "name": "Consensus Genome",
+      "name_zh": "共识基因组",
       "tagline": "Browser-local segmented consensus genomes from sequencing reads or assembled contigs against the plant-virus reference panel.",
       "tagline_zh": "基于植物病毒参考面板，在浏览器本地从测序 reads 或组装 contigs 生成分段共识基因组。",
       "kind": "browser",
@@ -1175,7 +2057,9 @@
       "example_input_url": "",
       "example_output_url": "",
       "docs_anchor": "consensus",
-      "inputs": ["fasta"],
+      "inputs": [
+        "fasta"
+      ],
       "params": [
         {
           "key": "input_mode",
@@ -1188,8 +2072,14 @@
           "step": null,
           "unit": "",
           "options": [
-            {"value": "reads", "label": "Sequencing reads → consensus"},
-            {"value": "contigs", "label": "Assembled contigs → consensus"}
+            {
+              "value": "reads",
+              "label": "Sequencing reads → consensus"
+            },
+            {
+              "value": "contigs",
+              "label": "Assembled contigs → consensus"
+            }
           ],
           "help": "Reads mode for FASTQ/BAM/SAM reads (ViralConsensus logic) or contigs mode for assembled FASTA/FASTA.gz contigs (CIGAR pileup majority vote).",
           "help_zh": "reads 模式用于 FASTQ/BAM/SAM reads（ViralConsensus 逻辑），contigs 模式用于组装 FASTA/FASTA.gz contigs（CIGAR 堆积多数票）。",
@@ -1276,10 +2166,22 @@
           "step": null,
           "unit": "",
           "options": [
-            {"value": "sr", "label": "sr (default; short read / general)"},
-            {"value": "asm20", "label": "asm20 (~80-95% similarity)"},
-            {"value": "asm10", "label": "asm10 (~90-95% similarity)"},
-            {"value": "asm5", "label": "asm5 (>95%, close strains)"}
+            {
+              "value": "sr",
+              "label": "sr (default; short read / general)"
+            },
+            {
+              "value": "asm20",
+              "label": "asm20 (~80-95% similarity)"
+            },
+            {
+              "value": "asm10",
+              "label": "asm10 (~90-95% similarity)"
+            },
+            {
+              "value": "asm5",
+              "label": "asm5 (>95%, close strains)"
+            }
           ],
           "help": "Minimap2 preset for contig alignment: sr (default; short read/general), asm20 (~80-95% similarity), asm10 (~90-95%), asm5 (>95%, close strains). Reads mode always uses sr.",
           "help_zh": "contig 比对的 Minimap2 预设：sr（默认，短读/通用）、asm20（约 80–95% 相似度）、asm10（约 90–95%）、asm5（>95%，近缘毒株）。reads 模式固定使用 sr。",
@@ -1332,9 +2234,18 @@
           "step": null,
           "unit": "",
           "options": [
-            {"value": "none", "label": "none (default; discard unaligned and MAPQ=0)"},
-            {"value": "best", "label": "best (discard secondary alignments)"},
-            {"value": "all", "label": "all (keep all alignments)"}
+            {
+              "value": "none",
+              "label": "none (default; discard unaligned and MAPQ=0)"
+            },
+            {
+              "value": "best",
+              "label": "best (discard secondary alignments)"
+            },
+            {
+              "value": "all",
+              "label": "all (keep all alignments)"
+            }
           ],
           "help": "Handling of multi-mapped alignments: none (default; discard unaligned and MAPQ=0), best (discard secondary alignments), all (keep all). Matches MultiVirusConsensus --keep_multimapped semantics.",
           "help_zh": "多比对处理：none（默认，丢弃未比对与 MAPQ=0）、best（丢弃 secondary 比对）、all（全部保留）。语义与 MultiVirusConsensus --keep_multimapped 一致。",
@@ -1347,7 +2258,7 @@
         "mode": "launch",
         "launch_url": "/tools/wasm-consensus/",
         "copies_fasta": true,
-        "note": "Browser-local WASM tool; no unified job endpoint exists. The wizard copies FASTA to the clipboard (best-effort) and opens /tools/wasm-consensus/ in a new tab."
+        "note": "Browser-local WASM tool; no unified job endpoint exists. The wizard stages FASTA for automatic prefill on /tools/wasm-consensus/ (contigs mode) and copies it to the clipboard as a fallback."
       },
       "outputs": [
         {
@@ -1401,7 +2312,9 @@
       "example_input_url": "",
       "example_output_url": "",
       "docs_anchor": "walrus",
-      "inputs": ["fasta"],
+      "inputs": [
+        "fasta"
+      ],
       "params": [
         {
           "key": "genetic_code",
@@ -1414,19 +2327,58 @@
           "step": null,
           "unit": "",
           "options": [
-            {"value": "Universal", "label": "Universal (Standard)"},
-            {"value": "Vertebrate-mtDNA", "label": "Vertebrate-mtDNA"},
-            {"value": "Invertebrate-mtDNA", "label": "Invertebrate-mtDNA"},
-            {"value": "Yeast-mtDNA", "label": "Yeast-mtDNA"},
-            {"value": "Mold-Protozoan-mtDNA", "label": "Mold-Protozoan-mtDNA"},
-            {"value": "Ciliate-Nuclear", "label": "Ciliate-Nuclear"},
-            {"value": "Euplotid-Nuclear", "label": "Euplotid-Nuclear"},
-            {"value": "Echinoderm-mtDNA", "label": "Echinoderm-mtDNA"},
-            {"value": "Ascidian-mtDNA", "label": "Ascidian-mtDNA"},
-            {"value": "Flatworm-mtDNA", "label": "Flatworm-mtDNA"},
-            {"value": "Blepharisma-Nuclear", "label": "Blepharisma-Nuclear"},
-            {"value": "Chlorophycean-mtDNA", "label": "Chlorophycean-mtDNA"},
-            {"value": "Trematode-mtDNA", "label": "Trematode-mtDNA"}
+            {
+              "value": "Universal",
+              "label": "Universal (Standard)"
+            },
+            {
+              "value": "Vertebrate-mtDNA",
+              "label": "Vertebrate-mtDNA"
+            },
+            {
+              "value": "Invertebrate-mtDNA",
+              "label": "Invertebrate-mtDNA"
+            },
+            {
+              "value": "Yeast-mtDNA",
+              "label": "Yeast-mtDNA"
+            },
+            {
+              "value": "Mold-Protozoan-mtDNA",
+              "label": "Mold-Protozoan-mtDNA"
+            },
+            {
+              "value": "Ciliate-Nuclear",
+              "label": "Ciliate-Nuclear"
+            },
+            {
+              "value": "Euplotid-Nuclear",
+              "label": "Euplotid-Nuclear"
+            },
+            {
+              "value": "Echinoderm-mtDNA",
+              "label": "Echinoderm-mtDNA"
+            },
+            {
+              "value": "Ascidian-mtDNA",
+              "label": "Ascidian-mtDNA"
+            },
+            {
+              "value": "Flatworm-mtDNA",
+              "label": "Flatworm-mtDNA"
+            },
+            {
+              "value": "Blepharisma-Nuclear",
+              "label": "Blepharisma-Nuclear"
+            },
+            {
+              "value": "Chlorophycean-mtDNA",
+              "label": "Chlorophycean-mtDNA"
+            },
+            {
+              "value": "Trematode-mtDNA",
+              "label": "Trematode-mtDNA"
+            }
           ],
           "help": "Translation table for CDS quality control and codon alignment; Universal (Standard) is the default, with alternative nuclear and mitochondrial tables available in the settings drawer.",
           "help_zh": "用于 CDS 质控与密码子比对的翻译表；默认 Universal（标准），设置抽屉中还提供其他核与线粒体密码表。",
@@ -1496,8 +2448,14 @@
           "step": null,
           "unit": "",
           "options": [
-            {"value": "interactive", "label": "Step-by-step workbench"},
-            {"value": "full_auto", "label": "Full Auto (browser WASM: Stages 0 → 3)"}
+            {
+              "value": "interactive",
+              "label": "Step-by-step workbench"
+            },
+            {
+              "value": "full_auto",
+              "label": "Full Auto (browser WASM: Stages 0 → 3)"
+            }
           ],
           "help": "Step-by-step workbench (default; curate Stage 0, review Stage 1/2 before running selection) or Full Auto (chain Stages 0-3 locally in WASM).",
           "help_zh": "逐步工作台（默认；先整理 Stage 0，运行选择分析前复核 Stage 1/2）或 Full Auto（在本地 WASM 中串联 Stage 0–3）。",
@@ -1510,7 +2468,7 @@
         "mode": "launch",
         "launch_url": "/tools/walrus/",
         "copies_fasta": true,
-        "note": "Browser-local WASM workbench; no unified job endpoint exists. The wizard copies FASTA to the clipboard (best-effort) and opens /tools/walrus/ in a new tab."
+        "note": "Browser-local WASM workbench; no unified job endpoint exists. The wizard stages FASTA for automatic loading on /tools/walrus/ and copies it to the clipboard as a fallback."
       },
       "outputs": [
         {

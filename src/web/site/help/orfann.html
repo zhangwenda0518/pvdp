@@ -23,13 +23,50 @@ td code{background:#f0f5f2;font-size:12.5px;word-break:break-all}
 <meta property="og:title" content="ORF &amp; Protein Annotation Help">
 <meta property="og:description" content="ORF prediction and protein annotation help: six-frame ORF calling, reference-library annotation, evidence tiers, job tokens and the HTTP API.">
 <meta property="og:url" content="https://plantvirusdb.top/help/orfann.html">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://plantvirusdb.top/assets/og/pvdp-default.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Plant Virus Database Platform">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="ORF &amp; Protein Annotation Help">
 <meta name="twitter:description" content="ORF prediction and protein annotation help: six-frame ORF calling, reference-library annotation, evidence tiers, job tokens and the HTTP API.">
+<meta name="twitter:image" content="https://plantvirusdb.top/assets/og/pvdp-default.png">
+<meta name="twitter:image:alt" content="Plant Virus Database Platform">
+<link rel="alternate" hreflang="en" href="https://plantvirusdb.top/help/orfann.html?lang=en">
+<link rel="alternate" hreflang="zh-CN" href="https://plantvirusdb.top/help/orfann.html?lang=zh">
+<link rel="alternate" hreflang="x-default" href="https://plantvirusdb.top/help/orfann.html">
 <meta name="theme-color" content="#1a5276">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "WebPage",
+   "name": "ORF & Protein Annotation Help",
+   "url": "https://plantvirusdb.top/help/orfann.html",
+   "description": "ORF prediction and protein annotation help: six-frame ORF calling, reference-library annotation, evidence tiers, job tokens and the HTTP API.",
+   "inLanguage": [
+    "en",
+    "zh-CN"
+   ],
+   "isPartOf": {
+    "@type": "WebSite",
+    "name": "Plant Virus Database Platform",
+    "url": "https://plantvirusdb.top/"
+   },
+   "publisher": {
+    "@type": "Organization",
+    "name": "Plant Virus Database Platform",
+    "url": "https://github.com/zhangwenda0518/plant_virus_db_pipeline"
+   },
+   "alternateName": "ORF 预测与蛋白注释帮助"
+  }
+ ]
+}
+</script>
 <!--#[/site-meta]-->
 </head><body class="resources-suite help-detail">
-<script src="/lib/site-nav.js?v=14"></script>
+<script src="/lib/site-nav.js?v=5a02d12ba383"></script>
 <script src="/i18n.js?v=9"></script>
 
 <div class="resource-head detail-title"><a class="back-help" href="/help/" data-zh="← 帮助文档" data-i18n="← Help &amp; Documentation|← 帮助文档">← Help &amp; Documentation</a><h1>ORF &amp; Protein Annotation</h1><p>Six-frame ORF prediction · reference-library protein annotation · evidence tiers E0–E7</p></div>
@@ -37,7 +74,7 @@ td code{background:#f0f5f2;font-size:12.5px;word-break:break-all}
 <div class="wrap">
 
 <h2>Overview</h2>
-<p data-i18n-html="ORF prediction and protein functional annotation for plant virus genomes. <b>ORF</b> prediction runs in this process with six-frame scanning and needs no external programs; <b>functional annotation</b> aligns sequences against a local reference library (22,110 curated CDS proteins) and assigns evidence tiers E0–E7 by strength. For a full evidence chain (DIAMOND + HMMER), use the <code>run_pipeline.sh</code> channel on the build server.|植物病毒基因组的 ORF 预测与蛋白功能注释。<b>ORF</b>在本进程内用六框扫描完成，不依赖外部程序；<b>功能注释</b>用本地参考库（22,110 条已策展 CDS 蛋白）做序列比对，按证据强度分成 E0–E7 层。需要完整证据链（DIAMOND + HMMER）时，走构建服务器的 <code>run_pipeline.sh</code> 通道。">ORF prediction and protein functional annotation for plant virus genomes. <b>ORF</b> prediction runs in this process with six-frame scanning and needs no external programs; <b>functional annotation</b> aligns sequences against a local reference library (22,110 curated CDS proteins) and assigns evidence tiers E0–E7 by strength. For a full evidence chain (DIAMOND + HMMER), use the <code>run_pipeline.sh</code> channel on the build server.</p>
+<p data-i18n-html="ORF prediction and protein functional annotation for plant virus genomes. <b>ORF</b> prediction scans all six reading frames to find open reading frames; <b>functional annotation</b> aligns predicted proteins against a curated reference library of 22,110 CDS proteins and assigns evidence tiers E0–E7 by strength.|植物病毒基因组的 ORF 预测与蛋白功能注释。<b>ORF</b> 预测对六个阅读框进行扫描以识别开放阅读框；<b>功能注释</b>将预测蛋白与 22,110 条已策展 CDS 蛋白的参考库比对，并按证据强度划分为 E0–E7 层。">ORF prediction and protein functional annotation for plant virus genomes. <b>ORF</b> prediction scans all six reading frames to find open reading frames; <b>functional annotation</b> aligns predicted proteins against a curated reference library of 22,110 CDS proteins and assigns evidence tiers E0–E7 by strength.</p>
 
 <h2>Quick Start</h2>
 <ol>
@@ -62,7 +99,7 @@ td code{background:#f0f5f2;font-size:12.5px;word-break:break-all}
     <tr><td data-i18n="Genetic code|遗传密码">Genetic code</td><td><code>11</code></td><td data-i18n="NCBI codon table. 11 = bacterial/archaeal/plant plastid (suits most plant viruses); 1 = standard; 4 = mold/protozoan mitochondrial. Note: internally the table name maps to an orfipy key, not the NCBI number directly.|NCBI 密码子表。11 = 细菌/古菌/植物质体（多数植物病毒适用）；1 = 标准；4 = 霉菌/原生动物线粒体。注意：内部实现按表名映射到 orfipy 的键，不是直接用 NCBI 编号。">NCBI codon table. 11 = bacterial/archaeal/plant plastid (suits most plant viruses); 1 = standard; 4 = mold/protozoan mitochondrial. Note: internally the table name maps to an orfipy key, not the NCBI number directly.</td></tr>
     <tr><td data-i18n="Minimum protein length|最短蛋白长度">Minimum protein length</td><td><code>100 aa</code></td><td data-i18n="ORFs below this length are not output. Plant viruses have many small proteins; lowering to 50 aa improves recall but raises false positives.|低于该长度的 ORF 不输出。植物病毒小蛋白较多，压到 50 aa 可提高召回，但假阳性上升。">ORFs below this length are not output. Plant viruses have many small proteins; lowering to 50 aa improves recall but raises false positives.</td></tr>
     <tr><td data-i18n="Start codons|起始密码子">Start codons</td><td><code>ATG</code></td><td data-i18n-html="Can be relaxed to <code>ATG, GTG, TTG</code> to cover viruses that use non-ATG starts.|可放宽为 <code>ATG, GTG, TTG</code>，覆盖部分病毒使用非 ATG 起始的情况。">Can be relaxed to <code>ATG, GTG, TTG</code> to cover viruses that use non-ATG starts.</td></tr>
-    <tr><td data-i18n="Mode|模式">Mode</td><td><code>fast</code></td><td data-i18n-html="<code>fast</code> = ORF + local reference-library annotation; <code>full</code> = adds HMM domain evidence (via the build server, about 15 min per genome).|<code>fast</code> = ORF + 本地参考库注释；<code>full</code> = 追加 HMM 结构域证据（走构建服务器，约 15 分钟/基因组）。"><code>fast</code> = ORF + local reference-library annotation; <code>full</code> = adds HMM domain evidence (via the build server, about 15 min per genome).</td></tr>
+    <tr><td data-i18n="Mode|模式">Mode</td><td><code>fast</code></td><td data-i18n-html="<code>fast</code> = ORF + local reference-library annotation; <code>full</code> = adds profile HMM domain evidence (full mode takes longer, roughly 15 minutes per genome).|<code>fast</code> = ORF + 本地参考库注释；<code>full</code> = 追加 HMM 结构域证据（full 模式耗时较长，约每个基因组 15 分钟）。"><code>fast</code> = ORF + local reference-library annotation; <code>full</code> = adds profile HMM domain evidence (full mode takes longer, roughly 15 minutes per genome).</td></tr>
   </tbody>
 </table></div>
 
@@ -107,7 +144,7 @@ td code{background:#f0f5f2;font-size:12.5px;word-break:break-all}
 <div class="detail-scroll" tabindex="0"><table>
   <thead><tr><th style="width:44%" data-i18n="Endpoint|端点">Endpoint</th><th data-i18n="Returns|返回">Returns</th></tr></thead>
   <tbody>
-    <tr><td><code>GET /healthz</code></td><td data-i18n="Alive status, data mode, lite-ref backend|存活状态、数据模式、lite-ref 后端">Alive status, data mode, lite-ref backend</td></tr>
+    <tr><td><code>GET /healthz</code></td><td data-i18n="Alive status, data mode and active reference set|存活状态、数据模式与当前参考集">Alive status, data mode and active reference set</td></tr>
     <tr><td><code>GET /api/stats</code></td><td data-i18n="Dataset summary, job list, data contract|数据集摘要、任务列表、数据契约">Dataset summary, job list, data contract</td></tr>
     <tr><td><code>GET /api/genomes</code></td><td data-i18n="All browsable genomes and their counts|所有可浏览基因组及其计数">All browsable genomes and their counts</td></tr>
     <tr><td><code>GET /api/genome/&lt;key&gt;?set=calls|all&amp;limit=N</code></td><td data-i18n="ORF|行 + 摘要">ORF</td></tr>
@@ -117,8 +154,8 @@ td code{background:#f0f5f2;font-size:12.5px;word-break:break-all}
     <tr><td><code>GET /api/reference</code></td><td data-i18n="Reference-library statistics (42-family baseline)|参考库统计（42 科基线口径）">Reference-library statistics (42-family baseline)</td></tr>
     <tr><td><code>GET /api/examples</code></td><td data-i18n="Example genome metadata (without sequence)|示例基因组元数据（不含序列）">Example genome metadata (without sequence)</td></tr>
     <tr><td><code>GET /api/example/&lt;accession&gt;/seq</code></td><td data-i18n-html="A single example sequence, JSON <code>{&quot;accession&quot;,&quot;species&quot;,&quot;fasta&quot;}</code>; the old address <code>/api/example/&amp;lt;acc&amp;gt;.fasta</code> returns plain text|单条示例序列，JSON <code>{&quot;accession&quot;,&quot;species&quot;,&quot;fasta&quot;}</code>；旧地址 <code>/api/example/&amp;lt;acc&amp;gt;.fasta</code> 返回纯文本">A single example sequence, JSON <code>{"accession","species","fasta"}</code>; the old address <code>/api/example/&lt;acc&gt;.fasta</code> returns plain text</td></tr>
-    <tr><td><code>GET /api/demo3</code> · <code>/api/bench</code></td><td data-i18n="Demo run · benchmark summary|演示运行 · 基准测试汇总">Demo run · benchmark summary</td></tr>
-    <tr><td><code>GET /api/lite-ref</code></td><td data-i18n="lite|参考集元数据 + 构建日志">lite</td></tr>
+    <tr><td><code>GET /api/demo3</code> · <code>/api/bench</code></td><td data-i18n="Demo run · evaluation summary|演示运行 · 评估摘要">Demo run · evaluation summary</td></tr>
+    <tr><td><code>GET /api/lite-ref</code></td><td data-i18n="Reference set metadata and build log|参考集元数据与构建日志">Reference set metadata and build log</td></tr>
     <tr><td><code>POST /api/submit</code></td><td data-i18n-html="JSON <code>{&quot;fasta&quot;: &quot;…&quot;, &quot;table&quot;: 11, &quot;min_aa&quot;: 100}</code> → job|JSON <code>{&quot;fasta&quot;: &quot;…&quot;, &quot;table&quot;: 11, &quot;min_aa&quot;: 100}</code> → 任务">JSON <code>{"fasta": "…", "table": 11, "min_aa": 100}</code> → job</td></tr>
     <tr><td><code>GET /fasta/&lt;key&gt;</code></td><td data-i18n="Genome FASTA (re-ingestible)|基因组 FASTA（可回灌）">Genome FASTA (re-ingestible)</td></tr>
   </tbody>
@@ -135,11 +172,11 @@ td code{background:#f0f5f2;font-size:12.5px;word-break:break-all}
 <ul>
   <li data-i18n="Reference library: 22,110 proteins / 8,110 genomes / 39 families (42-family baseline minus 2 viroid families that do not encode proteins).|参考库：22,110 条蛋白 / 8,110 基因组 / 39 个科（42 科基线，去掉 2 个不编码蛋白的类病毒科）。">Reference library: 22,110 proteins / 8,110 genomes / 39 families (42-family baseline minus 2 viroid families that do not encode proteins).</li>
   <li data-i18n-html="Function-source labels: <code>verbatim</code> (copied verbatim), <code>consensus_cluster</code> (homolog-cluster vote), <code>domain</code> (domain), <code>prediction</code>, <code>species_sibling</code>, <code>homology</code>, <code>structure</code>, <code>none</code>.|功能来源标注：<code>verbatim</code>（原文照录）、<code>consensus_cluster</code>（同源簇投票）、<code>domain</code>（结构域）、<code>prediction</code>、<code>species_sibling</code>、<code>homology</code>、<code>structure</code>、<code>none</code>。">Function-source labels: <code>verbatim</code> (copied verbatim), <code>consensus_cluster</code> (homolog-cluster vote), <code>domain</code> (domain), <code>prediction</code>, <code>species_sibling</code>, <code>homology</code>, <code>structure</code>, <code>none</code>.</li>
-  <li data-i18n="Species assignment follows ICTV MSL41; NCBI has not yet synced some splits (e.g. Ourmiaviridae → Botourmiaviridae), which are alias-mapped at the data layer.|物种归属以 ICTV MSL41 为准；NCBI 尚未同步的拆分（如 Ourmiaviridae → Botourmiaviridae）在数据层做了别名映射。">Species assignment follows ICTV MSL41; NCBI has not yet synced some splits (e.g. Ourmiaviridae → Botourmiaviridae), which are alias-mapped at the data layer.</li>
+  <li data-i18n="Species assignment follows ICTV MSL41; where NCBI has not yet synced a split (e.g. Ourmiaviridae → Botourmiaviridae), records are shown under the current ICTV name.|物种归属以 ICTV MSL41 为准；对 NCBI 尚未同步的拆分（如 Ourmiaviridae → Botourmiaviridae），记录按当前 ICTV 名称显示。">Species assignment follows ICTV MSL41; NCBI has not yet synced some splits (e.g. Ourmiaviridae → Botourmiaviridae), which are alias-mapped at the data layer.</li>
 </ul>
 
 </div>
 
-<footer data-i18n="Plant Virus Database Platform · ORF &amp; Protein Annotation|植物病毒数据库平台 · ORF 预测与蛋白注释">Plant Virus Database Platform · src/db_builder/orf_annotation</footer>
+<footer data-i18n="Plant Virus Database Platform · ORF &amp; Protein Annotation|植物病毒数据库平台 · ORF 预测与蛋白注释">Plant Virus Database Platform · ORF &amp; Protein Annotation</footer>
 </body>
 </html>

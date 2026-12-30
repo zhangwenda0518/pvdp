@@ -40,21 +40,16 @@ def data_version():
 PAGES = [
     dict(file="index.html", url="/", kind="hub", priority="1.0", changefreq="weekly",
          title_en="Plant Virus Database Platform", title_zh="植物病毒数据库平台",
-         desc_en="Plant Virus Database Platform: curated plant virus reference sequences, symptom photos, "
-                 "vector-host associations, primers, endogenous viral elements, protein structures and AI "
-                 "knowledge services, cross-referenced with ICTV MSL41.",
-         desc_zh="植物病毒数据库平台：植物病毒参考序列、症状照片、媒介-宿主关联、引物、内源性病毒位点、"
-                 "蛋白结构与 AI 知识服务，对照 ICTV MSL41 校准。"),
+         desc_en="Plant Virus Database Platform: plant virus sequences, taxonomy, hosts, vectors, symptoms, "
+                 "structures, literature and AI research tools, aligned to ICTV MSL41.",
+         desc_zh="植物病毒数据库平台：植物病毒参考序列、分类、宿主、媒介、症状、结构与文献，以及 AI 研究工具，"
+                 "对照 ICTV MSL41 校准。"),
 
     dict(file="reference_index.html", url="/reference/", kind="dataset", priority="0.9", changefreq="monthly",
          title_en="Plant Virus Reference Database", title_zh="植物病毒参考数据库",
-         desc_en="Reference catalogue for plant virus records. See the file inventory for counts, "
-                 "identifiers and scope. Browse annotated "
-                 "records using segmented and non-segmented "
-                 "browsers, submission and download.",
-         desc_zh="植物病毒参考目录。文件清单列出计数、标识符和统计口径。"
-                 "对照 ICTV MSL41；"
-                 "含仪表盘、分节段/非分节段浏览、提交与下载。"),
+         desc_en="Plant virus reference catalogue: file inventory, counts, identifiers and scope; browse "
+                 "segmented and non-segmented records, submit or download.",
+         desc_zh="植物病毒参考目录：文件清单、计数、标识符与统计口径；浏览分节段与非节段记录、提交或下载。"),
 
     dict(file="full/index.html", url="/full/", kind="dataset", priority="0.9", changefreq="monthly",
          title_en="Plant Virus Full Database", title_zh="植物病毒完整数据库",
@@ -65,17 +60,15 @@ PAGES = [
 
     dict(file="full/sequences.html", url="/full/sequences.html", kind="page", priority="0.7", changefreq="monthly",
          title_en="Full DB Sequences", title_zh="完整库序列浏览",
-         desc_en="Full GenBank plant-virus sequence browser (server-side paginated): segmented and "
-                 "non-segmented records, searchable by accession/virus/host/family, with taxonomy sidebar.",
-         desc_zh="全量 GenBank 植物病毒序列浏览（服务端分页）：分节段与非分节段记录，"
-                 "支持登录号/病毒/宿主/科检索，附分类树侧栏。"),
+         desc_en="Full GenBank plant-virus sequence browser (server-side paginated), searchable by "
+                 "accession, virus, host or family, with a taxonomy sidebar.",
+         desc_zh="全量 GenBank 植物病毒序列浏览（服务端分页），可按登录号、病毒、宿主或科检索，附分类树侧栏。"),
 
     dict(file="sequences.html", url="/reference/sequences.html", kind="page", priority="0.6", changefreq="monthly",
          title_en="Plant Virus Sequences", title_zh="植物病毒序列浏览",
-         desc_en="Plant virus sequence browser: segmented and non-segmented records in one table, switchable "
-                 "by genome layout, with family/genus/host/regulation filters, entity cards and taxonomy sidebar.",
-         desc_zh="植物病毒序列浏览：分节段与非分节段记录合并为同一表格，可按基因组结构切换，"
-                 "附科/属/宿主/监管筛选、实体卡片与分类树侧栏。"),
+         desc_en="Browse plant virus sequences: segmented and non-segmented records in one table, with "
+                 "family, genus, host and regulation filters and entity cards.",
+         desc_zh="植物病毒序列浏览：分节段与非节段记录合并呈现，支持科/属/宿主/监管筛选与实体卡片。"),
 
 
     dict(file="full/time.html", url="/full/time.html", kind="page", priority="0.6", changefreq="monthly",
@@ -110,33 +103,27 @@ PAGES = [
 
     dict(file="submit.html", url="/submit.html", kind="page", priority="0.6", changefreq="monthly",
          title_en="Submit Data — Plant Virus DB", title_zh="提交数据 — 植物病毒数据库",
-         desc_en="Unified submission portal for plant-virus sequences, symptom photos, protein structures and "
-                 "detection primers; every submission enters an administrator review queue before it can "
-                 "reach the database.",
-         desc_zh="植物病毒数据统一提交入口：序列、症状照片、蛋白结构与检测引物；按数据类型生成带对应字段的 "
-                 "GitHub issue 以便跟进。"),
+         desc_en="Submit plant-virus sequences, symptom photos, protein structures and detection primers; "
+                 "every submission is reviewed before publication.",
+         desc_zh="植物病毒数据统一提交入口：序列、症状照片、蛋白结构与检测引物；每条提交经管理员审核后发布。"),
 
     dict(file="download.html", url="/download.html", kind="page", priority="0.7", changefreq="monthly",
          title_en="Download — Plant Virus DB", title_zh="下载 — 植物病毒库",
-         desc_en="Download plant virus datasets and resources: non-redundant reference sequences and "
-                 "41-column metadata, complete genomes and proteins, the full archive, "
-                 "plant immunity genes and sRNA, primer database, quarantine regulation mirrors, genome "
-                 "maps, protein structures, site data snapshots, REST API and agent skills.",
-         desc_zh="植物病毒数据与配套资源下载：非冗余参考序列与 41 列元数据、完整基因组与蛋白、全量存档、"
-                 "植物免疫基因与 sRNA、引物数据库、检疫法规镜像、基因组图谱、蛋白结构、站点数据快照、"
-                 "REST API 与 Agent Skills。"),
+         desc_en="Download PVDP datasets: reference sequences, genomes, proteins, primers, structures, "
+                 "site snapshots, API documentation and agent skills.",
+         desc_zh="下载 PVDP 数据：参考序列、基因组、蛋白、引物、蛋白结构、站点快照、API 文档与智能体技能。"),
 
     dict(file="photos.html", url="/photos/", kind="dataset", priority="0.8", changefreq="monthly",
          title_en="Plant Virus Symptom Photos", title_zh="植物病毒症状照片库",
-         desc_en="Curated plant virus symptom photo gallery: 7,820 photos from EPPO, DPV, Bugwood, Plantwise, "
-                 "books and research literature, filterable by host, symptom and photo position.",
-         desc_zh="植物病毒症状照片库：从 EPPO、DPV、Bugwood、Plantwise、专著与文献精修的 7,820 张照片，可按寄主、症状与部位筛选。"),
+         desc_en="Curated plant virus symptom photo gallery: photos from EPPO, DPV, Bugwood, Plantwise and "
+                 "literature, filterable by host, symptom and tissue.",
+         desc_zh="植物病毒症状照片库：来自 EPPO、DPV、Bugwood、Plantwise 与文献的照片，可按宿主、症状与部位筛选。"),
 
     dict(file="relations/index.html", url="/relations/", kind="dataset", priority="0.8", changefreq="monthly",
          title_en="Virus-Vector-Host Relations", title_zh="病毒-媒介-宿主关系",
-         desc_en="Virus-vector-host relations: literature-backed vector-host tables, network and Sankey views, "
-                 "and a host-plant tree. Consult the relationship index for layer-specific counts.",
-         desc_zh="病毒-媒介-宿主关系：文献背书的媒介-宿主表、网络/桑基视图与寄主植物树，覆盖 15,197 对病毒-宿主关系。"),
+         desc_en="Virus-vector-host relations: literature-backed vector and host tables, network and Sankey "
+                 "views, host-plant tree and layer-specific counts.",
+         desc_zh="病毒-媒介-宿主关系：文献支持的媒介与宿主表、网络与桑基视图、宿主植物树与分层计数。"),
 
     dict(file="eve/index.html", url="/eve/", kind="dataset", priority="0.8", changefreq="monthly",
          title_en="Plant EVE Landscape", title_zh="植物 EVE 全景",
@@ -164,9 +151,9 @@ PAGES = [
 
     dict(file="phylo/index.html", url="/reference/phylo/", kind="dataset", priority="0.8", changefreq="monthly",
          title_en="Virus Phylogeny", title_zh="病毒进化关系",
-         desc_en="Plant virus phylogeny: ICTV MSL41 taxonomy tree (44 families, 201 genera, 2,645 species) and "
-                 "official maximum-likelihood molecular trees with real branch lengths and support values.",
-         desc_zh="植物病毒进化关系：ICTV MSL41 分类树（44 科/201 属/2,645 种）与官方最大似然分子树，真实枝长与支持度。"),
+         desc_en="Plant virus phylogeny: ICTV MSL41 taxonomy tree and official maximum-likelihood molecular "
+                 "trees with branch lengths and support values.",
+         desc_zh="植物病毒系统发育：ICTV MSL41 分类树与官方最大似然分子树，含真实枝长与支持度。"),
 
     dict(file="phylo/molecular/families/index.html", url="/reference/phylo/molecular/families/", kind="dataset",
          priority="0.5", changefreq="monthly",
@@ -183,70 +170,57 @@ PAGES = [
 
     dict(file="qpd/index.html", url="/qpd/", kind="dataset", priority="0.7", changefreq="monthly",
          title_en="QPD Benchmark — Quarantine Pest Database Comparison", title_zh="QPD 对照 — 检疫害虫数据库基准",
-         desc_en="QPD-derived benchmark: 808 Viruses/Viroids taxa, 231 country/region source index, "
-                 "84 countries with regulation files, QPD methodology and known official-text links.",
-         desc_zh="QPD 对照层：808 个 Viruses/Viroids 分类单元、231 个国家/地区来源索引、84 个有法规文件国家、QPD 方法学与原文入口。"),
+         desc_en="QPD-derived quarantine benchmark: virus and viroid taxa, country regulation files, source "
+                 "index, QPD methodology and official-source links.",
+         desc_zh="基于 QPD 的检疫基准：病毒与类病毒分类单元、国家法规文件、来源索引、QPD 方法与官方来源链接。"),
 
     dict(file="country/index.html", url="/country/", kind="dataset", priority="0.6", changefreq="monthly",
          title_en="Country View — Virus Regulations & Reports", title_zh="国家视图 — 病毒法规与报告",
-         desc_en="Country-level view of official plant-virus quarantine status, reported viruses and recent "
-                 "outbreak-context reports, plus a coverage matrix of all 33 registered jurisdictions.",
-         desc_zh="国家维度的植物病毒检疫状态、本库报告病毒与近期疫情上下文报告，并附 33 个注册辖区的覆盖矩阵。"),
+         desc_en="Country-level quarantine status, reported viruses and recent outbreak-context reports for "
+                 "one country, plus an all-country coverage matrix.",
+         desc_zh="按国家查看官方植物病毒检疫状态、报告病毒与近期疫情背景报告，并附各国覆盖矩阵。"),
 
     dict(file="alerts/index.html", url="/alerts/", kind="dataset", priority="0.8", changefreq="daily",
          title_en="Outbreak Events — Reports, Alerts and SPS Notifications", title_zh="疫情事件 — 报告、警报与 SPS 通报",
-         desc_en="Outbreak event stream: official pest reports (IPPC/NAPPO), curated alerts (EPPO), EFSA horizon "
-                 "scanning, fast signals (ProMED) and plant-virus-linked WTO SPS notifications. Events are "
-                 "time-stamped reports, not a risk score and not independent validation. National quarantine "
-                 "lists are in the separate /regulatory/ quarantine-status registry.",
-         desc_zh="疫情事件流：官方害虫报告（IPPC/NAPPO）、官方警报（EPPO）、EFSA horizon scanning、快速信号"
-                 "（ProMED）以及与植物病毒相关的 WTO SPS 通报。事件是有时间戳的报告，不是风险评分，也不是独立验证；"
-                 "各国检疫名单见独立的 /regulatory/ 检疫状态名录。"),
+         desc_en="Plant virus outbreak reports from IPPC, EPPO, EFSA, ProMED and official notifications, "
+                 "linked to viruses, hosts and countries; reports, not risk scores.",
+         desc_zh="来自 IPPC、EPPO、EFSA、ProMED 与官方通报的植物病毒疫情事件，关联病毒、宿主和国家；是官方报告而非风险评分。"),
 
     dict(file="regulatory/index.html", url="/regulatory/", kind="dataset", priority="0.8", changefreq="weekly",
          title_en="Quarantine Status — National Quarantine Lists by Jurisdiction", title_zh="检疫状态 — 各辖区检疫名录",
-         desc_en="Curated national quarantine status registry from official legal and programme texts: "
-                 "1954 entries / 568 virus names across 33 jurisdictions (EU-27 Regulation 2019/2072, China's "
-                 "2007+2021+2024 lists, Japan, Korea, USA, Canada and 27 NPPO lists). Each row carries the official "
-                 "source and a local mirror; a missing row means not yet curated, not non-regulated.",
-         desc_zh="依据官方法律/项目原文整理的各国检疫状态名录：33 个辖区、1954 条 / 568 个病毒名"
-                 "（EU-27 Regulation 2019/2072、中国 2007+2021+2024 名录、日本、韩国、美国、加拿大及 27 个 NPPO 名录）。"
-                 "每行附官方原文与本地镜像；缺失条目表示尚未整理，不代表非管制。"),
+         desc_en="National plant-virus quarantine status curated from official legal texts and programme "
+                 "documents, with jurisdiction sources and official-mirror links.",
+         desc_zh="依据官方法律与项目文本整理的国家植物病毒检疫状态名录，附司法辖区来源与官方镜像链接。"),
 
     dict(file="compare/index.html", url="/compare/", kind="dataset", priority="0.7", changefreq="monthly",
          title_en="Coverage Comparison", title_zh="覆盖比较",
-         desc_en="Compare coverage profiles between two virus groups: family-by-dimension presence heatmap, "
-                 "group A/B comparison table and top gap species with links to entity pages.",
-         desc_zh="病毒类群覆盖比较：科×维度存在率热图、A/B 两组对比表，以及按优先级排序的缺口物种与实体页链接。"),
+         desc_en="Compare coverage profiles of two virus groups: family-by-dimension heatmap, group A/B "
+                 "table and ranked gap species linking to source records.",
+         desc_zh="比较两个病毒组的覆盖概况：科级覆盖热图、A/B 对比表与可跳转到源记录的缺口物种排序。"),
 
     dict(file="statistics/coverage/index.html", url="/statistics/coverage/", kind="dataset", priority="0.8", changefreq="monthly",
          title_en="Data Coverage Matrix", title_zh="数据覆盖矩阵",
-         desc_en="Per-species coverage matrix for plant virus entries across ten dimensions (sequence, complete "
-                 "genome, host, vector, primer, structure, photo, symptom, DPV, literature), with gap counts "
-                 "and priority triage.",
-         desc_zh="病毒条目 × 十个数据维度（序列、完整基因组、宿主、介体、引物、结构、照片、症状、"
-                 "DPV、文献）的覆盖矩阵，含缺口统计与补数据优先级。"),
+         desc_en="Per-species coverage matrix across sequence, complete genome, host, vector, primer, "
+                 "structure, photo, symptom, DPV and literature dimensions, with gap counts.",
+         desc_zh="逐物种覆盖矩阵：序列、完整基因组、宿主、媒介、引物、结构、照片、症状、DPV 与文献等维度，含缺口统计。"),
 
     dict(file="evidence/index.html", url="/evidence/", kind="dataset", priority="0.8", changefreq="weekly",
          title_en="Evidence Beta — Source-Linked Candidate Records", title_zh="证据库（测试版）— 来源可溯源的候选记录",
-         desc_en="Beta evidence browser: source-linked candidate records extracted from literature and datasheets "
-                 "with supporting quotes, automated consistency checks, curation states and audit flags.",
-         desc_zh="证据库测试版：从文献与 datasheet 抽取的来源可溯源候选记录，保留支持引文、自动一致性检查、"
-                 "策展状态与审计标记。"),
+         desc_en="Evidence browser (beta): literature- and datasheet-extracted candidate records with quotes, "
+                 "source links, consistency checks and audit flags.",
+         desc_zh="证据浏览器（测试版）：从文献与数据表提取的候选证据，附原文引文、来源链接与自动一致性检查。"),
 
     dict(file="resources.html", url="/resources.html", kind="page", priority="0.6", changefreq="monthly",
          title_en="Supplementary Resources", title_zh="补充资源",
-         desc_en="Curated supplementary resources for plant virology: 100+ public databases and tools covering "
-                 "sequences, hosts, vectors, metagenomics, primers and transcriptomes.",
-         desc_zh="植物病毒学补充资源：100+ 公共数据库与工具，覆盖序列、宿主、媒介、宏基因组、引物与转录组。"),
+         desc_en="Curated 100+ public plant virology databases and tools: sequences, taxonomy, hosts, vectors, "
+                 "metagenomics, primers, structures and literature.",
+         desc_zh="精选 100+ 植物病毒学公开数据库与工具：序列、分类、宿主、媒介、宏基因组、引物、结构与文献。"),
 
     dict(file="help/index.html", url="/help/", kind="help", priority="0.6", changefreq="monthly",
          title_en="Help & Documentation", title_zh="帮助与文档",
-         desc_en="Help and documentation for the Plant Virus Database Platform: quick-start guides, reference "
-                 "manuals and troubleshooting for every module, plus the merged methods section (data sources, "
-                 "counting conventions, evidence rules, limitations and citation).",
-         desc_zh="植物病毒数据库平台帮助与文档：各模块快速上手、参考手册与故障排查，并整合原方法页的方法、"
-                 "计数口径、证据规则、局限与引用说明。"),
+         desc_en="PVDP help centre: quick-start tutorial, module guides, parameter wiki, output formats, "
+                 "implementation, API, MCP and citation, plus the merged methods section.",
+         desc_zh="PVDP 帮助中心：快速入门、模块指南、参数百科、输出格式、实现细节、API、MCP 与引用，以及方法说明。"),
 
     dict(file="help/reference.html", url="/help/reference.html", kind="help", priority="0.4", changefreq="monthly",
          title_en="Reference DB Help", title_zh="参考数据库帮助",
@@ -337,14 +311,16 @@ PAGES = [
     # ---- 2026-12-17: Analyze workbench / result lookup / examples / statistics / help four sections ----
     dict(file="analyze/index.html", url="/analyze/", kind="page", priority="0.9", changefreq="weekly",
          title_en="PVDP Analysis Workbench — Plant Virus Database Platform", title_zh="PVDP 分析工作台 — 植物病毒数据库平台",
-         desc_en="Four-step analysis workbench: enter FASTA sequences, choose a workflow or tool, set parameters and submit. Includes the plant-virus end_to_end workflow that returns classification, ORF annotation, host/vector, symptom, quarantine, primer, identity, phylogeny and evidence provenance blocks.",
-         desc_zh="四步分析工作台：输入 FASTA 序列、选择流程或工具、设置参数并提交。包含植物病毒 end_to_end 流程，一次输出分类、ORF 注释、宿主/媒介、症状、检疫、引物、同一性、系统发育与证据溯源分块结果。"),
+         desc_en="Analysis workbench: enter FASTA sequences, choose a workflow or tool, set parameters and "
+                 "submit; includes the plant-virus end-to-end workflow.",
+         desc_zh="分析工作台：输入 FASTA 序列，选择流程或工具，设置参数并提交；包含植物病毒全流程分析。"),
 
 
     dict(file="examples/index.html", url="/examples/", kind="page", priority="0.7", changefreq="monthly",
          title_en="Worked Example — end_to_end Output — PVDP", title_zh="示例输出 — end_to_end — PVDP",
-         desc_en="Real worked output of the plant-virus end_to_end workflow on Tobacco mosaic virus (NC_001367.1): classification, ORF annotation, host-vector, symptoms, quarantine, primers, identity, phylogeny and evidence provenance, with downloadable input and output files.",
-         desc_zh="植物病毒 end_to_end 流程在烟草花叶病毒（NC_001367.1）上的真实示例输出：分类、ORF 注释、宿主-媒介、症状、检疫、引物、同一性、系统发育与证据溯源，附可下载的输入与输出文件。"),
+         desc_en="Worked end-to-end output for Tobacco mosaic virus (NC_001367.1): classification, ORF "
+                 "annotation, hosts, vectors, symptoms, structures and downloadable files.",
+         desc_zh="烟草花叶病毒（NC_001367.1）全流程示例输出：分类、ORF 注释、宿主、媒介、症状、结构及可下载文件。"),
 
     dict(file="statistics/index.html", url="/statistics/", kind="page", priority="0.6", changefreq="weekly",
          title_en="Statistics — PVDP", title_zh="统计 — 植物病毒数据库",
@@ -353,23 +329,26 @@ PAGES = [
 
     dict(file="help/parameter-wiki.html", url="/help/parameter-wiki.html", kind="help", priority="0.4", changefreq="monthly",
          title_en="Parameter Wiki — PVDP", title_zh="参数 Wiki — PVDP",
-         desc_en="Parameter reference generated from data/site/analysis_tools.json: defaults, ranges, options, help text and advanced flags for every analysis tool and the end_to_end workflow.",
-         desc_zh="由 data/site/analysis_tools.json 生成的参数参考：每个分析工具与 end_to_end 流程的默认值、范围、选项、帮助说明与高级参数标记。"),
+         desc_en="Parameter reference for every PVDP analysis tool: defaults, ranges, options, plain-language "
+                 "help and advanced settings.",
+         desc_zh="PVDP 分析工具的参数参考：默认值、取值范围、选项、通俗说明与高级设置。"),
 
     dict(file="help/output-formats.html", url="/help/output-formats.html", kind="help", priority="0.4", changefreq="monthly",
          title_en="Output Formats — PVDP", title_zh="输出格式 — PVDP",
-         desc_en="Output format reference for the analysis tools and end_to_end workflow: output directory trees, summary.tsv columns, manifest.json, uncertain/ handling and downstream usage notes.",
-         desc_zh="分析工具与 end_to_end 流程的输出格式参考：输出目录树、summary.tsv 列名、manifest.json、uncertain/ 处理与下游使用说明。"),
+         desc_en="Output format reference for analysis tools and the end-to-end workflow: directories, "
+                 "summary.tsv columns, manifest.json and uncertainty handling.",
+         desc_zh="分析工具与全流程的输出格式参考：目录结构、summary.tsv 列、manifest.json 与不确定性处理。"),
 
     dict(file="help/api-tools.html", url="/help/api-tools.html", kind="help", priority="0.4", changefreq="monthly",
          title_en="API & Tool Endpoints — PVDP", title_zh="API 与工具端点 — PVDP",
-         desc_en="Generated reference and curl examples for analysis tool endpoints and submit modes, derived from data/site/analysis_tools.json.",
-         desc_zh="由 data/site/analysis_tools.json 生成的分析工具端点与提交方式参考及 curl 示例。"),
+         desc_en="Reference for PVDP analysis tool endpoints and submission modes, with copy-ready curl and JavaScript examples.",
+         desc_zh="PVDP 分析工具端点与提交方式参考，附可直接复制的 curl 与 JavaScript 示例。"),
 
     dict(file="help/implementation.html", url="/help/implementation.html", kind="help", priority="0.5", changefreq="monthly",
          title_en="Implementation & Architecture — PVDP", title_zh="实现与架构 — PVDP",
-         desc_en="How the platform works end to end: data pipeline summary, web service architecture diagram (nginx, static docs, API gateway, unified job service, analyze engine, tool services, browser-local WASM tools), job lifecycle and module map.",
-         desc_zh="平台端到端实现：数据流水线摘要、Web 服务架构图（nginx、静态文档、API 网关、统一任务服务、分析引擎、工具服务、浏览器本地 WASM 工具）、任务生命周期与模块地图。"),
+         desc_en="How PVDP is organized: the data pipeline, public services, task workflow, browser-local "
+                 "tools and reproducibility notes.",
+         desc_zh="PVDP 平台的组织方式：数据流水线、公共服务、任务流程、浏览器本地工具与可复现性说明。"),
 
     # ---- 2026-12-20: Overview entry hubs / Virus Explorer / Agent / Virus Profile ----
     dict(file="overview/sequences/index.html", url="/overview/sequences/", kind="page", priority="0.6", changefreq="monthly",
@@ -387,8 +366,9 @@ PAGES = [
 
     dict(file="explore/index.html", url="/explore/", kind="page", priority="0.8", changefreq="monthly",
          title_en="Virus Explorer · PVDP", title_zh="病毒浏览器 · PVDP",
-         desc_en="Virus Explorer: browse the plant virus database by family/genus, genome structure, molecular type, time period, country, host, symptom, vector, transmission mode, control measure and quarantine status.",
-         desc_zh="病毒浏览器：按科/属、基因组结构、分子类型、时间段、国家、宿主、症状、媒介、传播方式、防控措施与检疫状态浏览植物病毒数据库。"),
+         desc_en="Virus Explorer: browse plant viruses by taxonomy, genome structure, molecular type, time, "
+                 "country, host, symptom, vector, transmission, control and quarantine.",
+         desc_zh="病毒浏览器：按分类、基因组结构、分子类型、时间、国家、宿主、症状、媒介、传播、防控与检疫浏览植物病毒。"),
     dict(file="explore/control/index.html", url="/explore/control/", kind="page", priority="0.6", changefreq="monthly",
          title_en="Control & regulation · Virus Explorer · PVDP", title_zh="管控方式 · 病毒浏览器 · PVDP",
          desc_en="Curated control strategies and quarantine/regulatory status for plant viruses.",
@@ -407,8 +387,9 @@ PAGES = [
          desc_zh="至少关联一种病毒的宿主，按关联病毒数排序；可切换物种 / 属 / 科 / 目。"),
     dict(file="explore/quarantine/index.html", url="/explore/quarantine/", kind="page", priority="0.6", changefreq="monthly",
          title_en="Quarantine viruses · Virus Explorer · PVDP", title_zh="检疫病毒 · 病毒浏览器 · PVDP",
-         desc_en="Virus species listed under quarantine, RNQP or other official control measures, ranked by the number of jurisdictions; each row links the statuses and jurisdictions behind it.",
-         desc_zh="列入检疫、RNQP 或其他官方管控措施的病毒物种，按辖区数排序；每行可展开状态与辖区。"),
+         desc_en="Virus species listed under quarantine or official control measures, ranked by jurisdiction "
+                 "count; each row links the statuses and source notices behind it.",
+         desc_zh="列入检疫或官方控制措施的病毒物种，按司法辖区数量排序；每行链接到状态与来源通知。"),
     dict(file="explore/structure/index.html", url="/explore/structure/", kind="page", priority="0.6", changefreq="monthly",
          title_en="Genome structure · Virus Explorer · PVDP", title_zh="节段 / 非节段 · 病毒浏览器 · PVDP",
          desc_en="Segmented versus non-segmented genomes, based on GenBank segment annotations; records without a segment annotation are counted as non-segmented.",
@@ -472,8 +453,9 @@ PAGES = [
     dict(file="viruspage/methods.html", url="/viruspage/methods.html", kind="page", priority="0.5", changefreq="monthly",
          sitemap_exclude=True,
          title_en="Methods, Data Provenance & Limits — Virus Profile | PVDP", title_zh="方法、数据来源与边界 — 病毒全档 | PVDP",
-         desc_en="How the Virus Profile pages are built: entity model, sequence and RNA layers, variation, host/vector evidence, regulations, control, AI summaries, rights, coverage, reproducibility and limitations.",
-         desc_zh="病毒全档页面的构建方法：实体模型、序列与 RNA 层、变异、宿主/媒介证据、监管、防治、AI 摘要、权利、覆盖率、可复现性与局限。"),
+         desc_en="How Virus Profile pages are built: entity model, sequence and RNA layers, variation, "
+                 "host/vector evidence, regulation, control, AI summaries and limitations.",
+         desc_zh="病毒全档页面的构建方法：实体模型、序列与 RNA 层、变异、宿主/媒介证据、监管、防治、AI 摘要与局限。"),
 
     # ---- 2026-12-20: remaining Help pages ----
     dict(file="help/api.html", url="/help/api.html", kind="help", priority="0.5", changefreq="monthly",
@@ -482,7 +464,8 @@ PAGES = [
          desc_zh="PVDP 开发者文档：REST API、OpenAPI 规范、MCP 连接器与智能体技能。"),
     dict(file="help/mcp.html", url="/help/mcp.html", kind="help", priority="0.4", changefreq="monthly",
          title_en="Hosted MCP · PVDP Agent Access", title_zh="托管 MCP · PVDP 智能体接入",
-         desc_en="Connect an AI agent to the Plant Virus Database Platform through the hosted Streamable-HTTP MCP server: personal tokens, tool catalog, error and quota contract, local analysis planning.",
+         desc_en="Connect an AI agent to PVDP via the hosted Streamable-HTTP MCP server: personal tokens, "
+                 "tool catalogue, error and quota contract, local analysis planning.",
          desc_zh="通过托管 Streamable-HTTP MCP 服务器将 AI 智能体连接到植物病毒数据库平台：个人令牌、工具目录、错误与配额约定、本地分析规划。"),
     dict(file="help/orfann.html", url="/help/orfann.html", kind="help", priority="0.4", changefreq="monthly",
          title_en="ORF & Protein Annotation Help", title_zh="ORF 预测与蛋白注释帮助",
@@ -510,8 +493,9 @@ PAGES = [
          desc_zh="病毒档案帮助：六个联动模块、稳定的实体 URL、计数口径、证据边界与查询/筛选流程。"),
     dict(file="help/virus-structure.html", url="/help/virus-structure.html", kind="help", priority="0.4", changefreq="monthly",
          title_en="Virus Structure — Methods & Scope", title_zh="病毒结构预测 — 方法与边界",
-         desc_en="Virus Structure methods and scope: ScanFold 2.0 RNA secondary-structure scanning, RCSB/MODELLER protein homology modeling, DOPE assessment, parameter ranges, limitations and citations.",
-         desc_zh="病毒结构预测方法与范围：ScanFold 2.0 RNA 二级结构扫描、RCSB/MODELLER 蛋白同源建模、DOPE 评估、参数范围、局限与引用。"),
+         desc_en="Virus Structure methods and scope: ScanFold 2.0 RNA secondary-structure scanning, "
+                 "RCSB/MODELLER homology modelling, DOPE assessment, parameters and limits.",
+         desc_zh="病毒结构预测方法与范围：ScanFold 2.0 RNA 二级结构扫描、RCSB/MODELLER 蛋白同源建模、DOPE 评估、参数范围与局限。"),
     dict(file="help/agent-privacy.html", url="/help/agent-privacy.html", kind="help", priority="0.3", changefreq="monthly",
          title_en="AI and agent privacy · PVDP", title_zh="AI 与智能体隐私说明 · PVDP",
          desc_en="Scope of data handling for the PVDP assistant, API, local and hosted MCP services and agent skills, including what leaves the device and retention boundaries.",
@@ -522,8 +506,57 @@ PAGES = [
          desc_zh="对比 200 条抽样文献记录中的目录年、索引年、在线年与印刷年，或在浏览器中核对本地 TSV 文件。"),
     dict(file="help/review-example.html", url="/help/review-example.html", kind="help", priority="0.3", changefreq="monthly",
          title_en="Read a review flag · PVDP", title_zh="解读复核标记 · PVDP",
-         desc_en="Interactive fictional worked example showing how extraction confidence and review flags differ in the evidence browser; runs entirely in the page with no upload.",
+         desc_en="Interactive fictional example showing how extraction confidence and review flags differ in "
+                 "the evidence browser; runs entirely in the page, no upload.",
          desc_zh="交互式虚构示例：演示证据浏览器中提取置信度与复核标记的区别；全部在页面内运行，不上传数据。"),
+
+
+    # ---- 2026-12-26: editorial, legal and browser-local pages ----
+    dict(file="about.html", url="/about.html", kind="page", priority="0.5", changefreq="yearly",
+         title_en="About — PVDP", title_zh="关于 — PVDP",
+         desc_en="Who runs PVDP, what it covers, data sources and versioning, funding and competing-interest "
+                 "statements, license and maintenance commitments.",
+         desc_zh="PVDP 的维护团队、覆盖范围、数据来源与版本、资助与利益冲突声明、许可与维护承诺。"),
+    dict(file="citation.html", url="/citation.html", kind="page", priority="0.6", changefreq="yearly",
+         title_en="How to Cite PVDP", title_zh="如何引用 PVDP",
+         desc_en="How to cite PVDP: website, module and data-layer citations, APA, GB/T 7714, BibTeX and RIS "
+                 "formats, plus versioning and reproducibility notes.",
+         desc_zh="如何引用 PVDP：网站、模块与数据层引用格式，含 APA、GB/T 7714、BibTeX、RIS 及版本与可复现性说明。"),
+    dict(file="license.html", url="/license.html", kind="page", priority="0.5", changefreq="yearly",
+         title_en="License & Data Use — PVDP", title_zh="许可与数据使用 — PVDP",
+         desc_en="PVDP license and data-use terms: MIT for original code, CC BY 4.0 for curated data, and "
+                 "upstream terms for third-party records, images and structures.",
+         desc_zh="PVDP 许可与数据使用条款：原创代码 MIT、整理数据 CC BY 4.0，第三方记录、图片与结构适用上游条款。"),
+    dict(file="privacy.html", url="/privacy.html", kind="page", priority="0.4", changefreq="yearly",
+         title_en="Privacy Policy — PVDP", title_zh="隐私政策 — PVDP",
+         desc_en="PVDP privacy policy: what the platform stores for accounts, uploads and logs, retention, "
+                 "cookies, third-party services and how to request deletion.",
+         desc_zh="PVDP 隐私政策：账号、上传与日志存储内容、保留期限、Cookie、第三方服务及删除请求方式。"),
+    dict(file="terms.html", url="/terms.html", kind="page", priority="0.4", changefreq="yearly",
+         title_en="Terms of Use — PVDP", title_zh="使用条款 — PVDP",
+         desc_en="Terms of use for the Plant Virus Database Platform: acceptable use, data disclaimers, "
+                 "citation expectations, availability, liability and changes.",
+         desc_zh="植物病毒数据库平台使用条款：合理使用、数据免责声明、引用要求、可用性、责任限制与条款变更。"),
+    dict(file="numbers.html", url="/numbers.html", kind="page", priority="0.7", changefreq="monthly",
+         title_en="Numbers & Versioning — PVDP", title_zh="数字与版本 — PVDP",
+         desc_en="Headline counts and counting rules for PVDP data layers, data edition and versioning, with "
+                 "definitions and links to download and citation.",
+         desc_zh="PVDP 各数据层的头部计数与统计口径、数据版本与版本记录，附定义及下载与引用链接。"),
+    dict(file="local-workbench.html", url="/local-workbench.html", kind="page", priority="0.6", changefreq="monthly",
+         title_en="Browser-local Workbench — PVDP", title_zh="浏览器本地工作台 — PVDP",
+         desc_en="Browser-local workbench: run sequence tools entirely in your browser without uploading data "
+                 "— consensus, phylogeny, SDT demarcation, WALRUS and docking.",
+         desc_zh="浏览器本地工作台：序列工具全部在浏览器内运行、不上传数据——共识序列、系统发育、SDT 分界、WALRUS 与对接。"),
+    dict(file="compare/databases.html", url="/compare/databases.html", kind="page", priority="0.5", changefreq="monthly",
+         title_en="Choosing a plant virus resource | PVDP", title_zh="如何选择植物病毒资源 | PVDP",
+         desc_en="How PVDP compares with other plant virus databases and tools, and which resource to use for "
+                 "sequences, taxonomy, symptoms, primers and structures.",
+         desc_zh="PVDP 与其他植物病毒数据库和工具的对比，以及序列、分类、症状、引物和结构查询该用哪个资源。"),
+    dict(file="help/tutorial-zh.html", url="/help/tutorial-zh.html", kind="help", priority="0.5", changefreq="monthly",
+         title_en="中文教程 — PVDP", title_zh="中文教程 — PVDP",
+         desc_en="Step-by-step PVDP tutorial in Chinese: search, virus profiles, sequence and structure "
+                 "modules, analysis workbench and data download.",
+         desc_zh="中文分步教程：检索、病毒全档、序列与结构模块、分析工作台与数据下载。"),
 
     # Redirect stubs: noindex, not in sitemap
     dict(file="overview/analysis/index.html", url=None, kind="stub", priority=None, changefreq=None,
@@ -557,12 +590,6 @@ PAGES_BY_FILE = {p["file"]: p for p in PAGES}
 # lastmod 用登记日期（这些模块的发版节奏与 DATA_VERSION 不同步）。
 # ---------------------------------------------------------------------------
 SITEMAP_ONLY_PAGES = [
-    dict(url="/citation.html", priority="0.6", changefreq="yearly", lastmod="2026-11-29"),
-    dict(url="/numbers.html", priority="0.7", changefreq="monthly", lastmod="2026-11-29"),
-    dict(url="/license.html", priority="0.5", changefreq="yearly", lastmod="2026-11-29"),
-    dict(url="/about.html", priority="0.5", changefreq="yearly", lastmod="2026-11-29"),
-    dict(url="/compare/databases.html", priority="0.7", changefreq="monthly", lastmod="2026-11-29"),
-    dict(url="/help/tutorial-zh.html", priority="0.6", changefreq="monthly", lastmod="2026-11-29"),
     dict(url="/explorer/", priority="0.9", changefreq="monthly", lastmod="2026-10-28"),
     dict(url="/primers/", priority="0.9", changefreq="monthly", lastmod="2026-10-28"),
     dict(url="/knowledge/", priority="0.8", changefreq="monthly", lastmod="2026-10-28"),

@@ -40,14 +40,51 @@ footer{text-align:center;color:#9aa7b4;font-size:12px;padding:24px}
 <meta property="og:title" content="PVDP Developers · REST API, OpenAPI, MCP &amp; Skills">
 <meta property="og:description" content="PVDP developer documentation for the REST API, OpenAPI schema, MCP connector and agent skills.">
 <meta property="og:url" content="https://plantvirusdb.top/help/api.html">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://plantvirusdb.top/assets/og/pvdp-default.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Plant Virus Database Platform">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="PVDP Developers · REST API, OpenAPI, MCP &amp; Skills">
 <meta name="twitter:description" content="PVDP developer documentation for the REST API, OpenAPI schema, MCP connector and agent skills.">
+<meta name="twitter:image" content="https://plantvirusdb.top/assets/og/pvdp-default.png">
+<meta name="twitter:image:alt" content="Plant Virus Database Platform">
+<link rel="alternate" hreflang="en" href="https://plantvirusdb.top/help/api.html?lang=en">
+<link rel="alternate" hreflang="zh-CN" href="https://plantvirusdb.top/help/api.html?lang=zh">
+<link rel="alternate" hreflang="x-default" href="https://plantvirusdb.top/help/api.html">
 <meta name="theme-color" content="#1a5276">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "WebPage",
+   "name": "PVDP Developers · REST API, OpenAPI, MCP & Skills",
+   "url": "https://plantvirusdb.top/help/api.html",
+   "description": "PVDP developer documentation for the REST API, OpenAPI schema, MCP connector and agent skills.",
+   "inLanguage": [
+    "en",
+    "zh-CN"
+   ],
+   "isPartOf": {
+    "@type": "WebSite",
+    "name": "Plant Virus Database Platform",
+    "url": "https://plantvirusdb.top/"
+   },
+   "publisher": {
+    "@type": "Organization",
+    "name": "Plant Virus Database Platform",
+    "url": "https://github.com/zhangwenda0518/plant_virus_db_pipeline"
+   },
+   "alternateName": "PVDP 开发者 · REST API、OpenAPI、MCP 与技能"
+  }
+ ]
+}
+</script>
 <!--#[/site-meta]-->
 </head>
 <body class="resources-suite">
-<script src="/lib/site-nav.js?v=12fa2c12f868"></script>
+<script src="/lib/site-nav.js?v=5a02d12ba383"></script>
 <script src="/i18n.js?v=20261218f"></script>
 
 <main id="main" class="pv-developers">
@@ -73,22 +110,22 @@ footer{text-align:center;color:#9aa7b4;font-size:12px;padding:24px}
 </nav>
 
 <h2 class="sec" id="rest" data-i18n="REST API v1 · Quick start|REST API v1 · 快速入门">REST API v1 · Quick start</h2>
-<p class="dev-lead" data-i18n="The API base path is /api/v1. In the examples, replace https://&lt;host&gt; with the HTTPS origin of your deployment. Check the live catalog for available resources.|API 基础路径为 /api/v1。请将示例中的 https://&lt;host&gt; 替换为所使用站点的 HTTPS 地址，并以在线端点目录为准。">The API base path is /api/v1. In the examples, replace https://&lt;host&gt; with the HTTPS origin of your deployment. Check the live catalog for available resources.</p>
+<p class="dev-lead" data-i18n="The API base path is /api/v1. The examples call the public service at https://plantvirusdb.top. Check the live catalog for available resources.|API 基础路径为 /api/v1。请将示例中的 https://plantvirusdb.top 替换为所使用站点的 HTTPS 地址，并以在线端点目录为准。">The API base path is /api/v1. The examples call the public service at https://plantvirusdb.top. Check the live catalog for available resources.</p>
   <div class="grid2">
 <figure class="code-sample"><figcaption translate="no">cURL</figcaption><pre># 1) Everything the API exposes (endpoint catalog with counts &amp; columns)
-curl https://&lt;host&gt;/api/v1
+curl https://plantvirusdb.top/api/v1
 
 # 2) Paginated, filtered query: reference sequences of one family
-curl "https://&lt;host&gt;/api/v1/reference/sequences?Family=Potyviridae&amp;page_size=50"
+curl "https://plantvirusdb.top/api/v1/reference/sequences?Family=Potyviridae&amp;page_size=50"
 
 # 3) One record by accession (version included, e.g. MW365399.1)
-curl https://&lt;host&gt;/api/v1/reference/refseqs/MW365399.1
+curl https://plantvirusdb.top/api/v1/reference/refseqs/MW365399.1
 
 # 4) Cross-module global search
-curl "https://&lt;host&gt;/api/v1/search?q=tylcv&amp;limit=10"</pre></figure>
+curl "https://plantvirusdb.top/api/v1/search?q=tylcv&amp;limit=10"</pre></figure>
 <figure class="code-sample"><figcaption translate="no">Python</figcaption><pre><span class="c"># Python</span>
 import requests
-BASE = "https://&lt;host&gt;/api/v1"
+BASE = "https://plantvirusdb.top/api/v1"
 
 r = requests.get(f"{BASE}/reference/refseqs",
                  params={"VMR_Family": "Potyviridae",
@@ -99,7 +136,7 @@ for row in r["data"]:
     print(row["Accession"], row["Species_NCBI"])</pre></figure>
 <figure class="code-sample"><figcaption>R</figcaption><pre><span class="c"># R</span>
 library(httr)
-BASE &lt;- "https://&lt;host&gt;/api/v1"
+BASE &lt;- "https://plantvirusdb.top/api/v1"
 
 r &lt;- GET(paste0(BASE, "/associations/pairs"),
          query = list(host_family = "Poaceae",
@@ -107,7 +144,7 @@ r &lt;- GET(paste0(BASE, "/associations/pairs"),
 pairs &lt;- content(r)$data
 head(do.call(rbind, lapply(pairs, as.data.frame)))</pre></figure>
 <figure class="code-sample"><figcaption translate="no">JavaScript</figcaption><pre><span class="c">// JavaScript / web app — CORS is open to all origins</span>
-const BASE = "https://&lt;host&gt;/api/v1";
+const BASE = "https://plantvirusdb.top/api/v1";
 
 const resp = await fetch(`${BASE}/associations/pairs?` +
   new URLSearchParams({host_family: "Poaceae", sort: "pairs",
@@ -140,14 +177,14 @@ console.log(meta.total, "pairs;", data[0].virus, "→", data[0].host);</pre></fi
     <h4 data-i18n="① Common name → ICTV name → sequence records|① 通用名 → ICTV 规范名 → 序列记录">① Common name → ICTV name → sequence records</h4>
     <p>Most tables store the ICTV canonical species name (e.g. <code>Begomovirus coheni</code>), not the common name. Resolve first, then query:</p>
 <pre><span class="c"># Step 1 — resolve the common name (hits ICTV_Name / Common_Name / Abbreviation)</span>
-curl "https://&lt;host&gt;/api/v1/reference/names?q=Tomato%20yellow%20leaf%20curl&amp;fields=Lookup_Key,ICTV_Name,Common_Name"
+curl "https://plantvirusdb.top/api/v1/reference/names?q=Tomato%20yellow%20leaf%20curl&amp;fields=Lookup_Key,ICTV_Name,Common_Name"
 <span class="c">#    → data[0].ICTV_Name = "Begomovirus coheni"</span>
 
 <span class="c"># Step 2 — query sequences with the canonical name</span>
-curl "https://&lt;host&gt;/api/v1/reference/sequences?Species_ICTV=Begomovirus%20coheni&amp;fields=Accession,Length,Host,GenBank_Title&amp;page_size=100"
+curl "https://plantvirusdb.top/api/v1/reference/sequences?Species_ICTV=Begomovirus%20coheni&amp;fields=Accession,Length,Host,GenBank_Title&amp;page_size=100"
 
 <span class="c"># Bulk FASTA never goes through the API — download it directly:</span>
-curl -O "https://&lt;host&gt;/data/Plant_Virus_Ref.fasta"</pre>
+curl -O "https://plantvirusdb.top/data/Plant_Virus_Ref.fasta"</pre>
     <div class="note">If you are not sure which name variant a table uses, skip resolution and fuzzy-search it directly:
       <code>?q=Tomato%20yellow</code> works on every dataset's search columns.</div>
   </div>
@@ -180,7 +217,7 @@ curl ".../api/v1/vectors/triplets?virus_transmission_mode=Non-Persistent%20Trans
     <p>One page returns at most 1000 rows. To download a full table, walk <code>meta.pages</code>:</p>
 <pre><span class="c"># Python</span>
 import requests, time
-BASE = "https://&lt;host&gt;/api/v1"
+BASE = "https://plantvirusdb.top/api/v1"
 
 def fetch_all(dataset, **params):
     page, rows = 1, []
@@ -203,7 +240,7 @@ print(len(vsirna), "records")</pre>
 <pre><span class="c"># Behavior contract:</span>
 <span class="c">#   unknown endpoint        → 404 {"error": {...}, hints}</span>
 <span class="c">#   unrecognized filter     → NOT an error — ignored, reported in meta.notes</span>
-<span class="c">#   too many requests       → 429 (nginx limit: 120 req/min/IP)</span>
+<span class="c">#   too many requests       → 429 (rate limit: 120 req/min/IP)</span>
 
 <span class="c"># Recommended client: auto-retry 429/502/503 honoring Retry-After</span>
 from requests.adapters import HTTPAdapter
@@ -213,67 +250,21 @@ session = requests.Session()
 session.mount("https://", HTTPAdapter(max_retries=Retry(
     total=5, backoff_factor=1, status_forcelist=[429, 502, 503])))
 
-r = session.get("https://&lt;host&gt;/api/v1/reference/sequences",
+r = session.get("https://plantvirusdb.top/api/v1/reference/sequences",
                 params={"Family": "Potyviridae", "Typo_Column": "x"})
 print(r.json()["meta"].get("notes"))   <span class="c"># → ["ignored unknown filter: typo_column"]</span></pre>
   </div>
 
-  <h2 class="sec" data-i18n="How It Works|实现原理">How It Works</h2>
+  <h2 class="sec" id="how-it-works" data-i18n="How it works|工作方式">How it works</h2>
 
   <div class="card">
-    <h4>Architecture</h4>
-<pre>browser / script / R pipeline
-   │  GET /api/v1/&lt;module&gt;/&lt;dataset&gt;?filter=value&amp;q=…&amp;page=…
-   ▼
-nginx :80        rate limit 120 req/min/IP → 429, gzip, /api/v1/ longest-prefix match
-   ▼
-gunicorn :5010   2 workers × 4 threads      (systemd: api-gateway.service)
-   ▼
-Flask gateway, src/web/api_gateway/
-   ├─ registry.py   declarative dataset registry — the single source of truth
-   ├─ store.py      lazy SQLite builder + generic query engine (filter / q / sort / paging)
-   └─ openapi.py    OpenAPI 3 spec generated from the registry
-   ▼
-repository data files (data/site/, src/web/site/eve/, src/web/site/genes/, src/knowledge/literature_tracker/, …)
-   └─ cache/ds_&lt;id&gt;.db   SQLite table built on first request, auto-invalidated by mtime</pre>
-  </div>
-
-  <div class="card">
-    <h4 data-i18n="Request lifecycle|请求生命周期">Request lifecycle</h4>
-    <table>
-      <tr><th style="width:200px">When</th><th>What happens</th></tr>
-      <tr><td>first request for a dataset</td><td>The source file (TSV / CSV / JSON) is imported into <code>cache/ds_&lt;id&gt;.db</code> through a temp file + atomic rename (safe with concurrent gunicorn workers). Seconds for the largest tables — 211k sequence rows, 77 MB literature JSON, 322k vsiRNAs.</td></tr>
-      <tr><td>every request</td><td>A SQL <code>SELECT</code> with <code>WHERE</code> / <code>LIKE</code> / <code>ORDER BY</code> / <code>LIMIT-OFFSET</code> against that table, wrapped in the JSON envelope. Warm latency: 5–11 ms.</td></tr>
-      <tr><td>monthly data update</td><td>The pipeline rewrites the source files → source <code>mtime</code> changes → the next request rebuilds that table automatically. <b>No manual cache clearing, ever.</b></td></tr>
-      <tr><td>document endpoints</td><td>The raw JSON file is streamed with an md5 <code>ETag</code>; <code>If-None-Match</code> gets a bodyless 304. <code>?pretty</code> pretty-prints.</td></tr>
-      <tr><td>consistency</td><td>The API reads exactly the files the website serves (both are the pipeline's outputs), so API responses and web pages never disagree.</td></tr>
-      <tr><td>write operations</td><td>None — the API is strictly read-only <code>GET</code>. Job submission stays in the module services (<code>/api/design/*</code>, <code>/api/chat</code>, <code>/identify/*</code>).</td></tr>
-    </table>
-  </div>
-
-  <div class="card">
-    <h4 data-i18n="Adding or changing a dataset|新增 / 修改数据集">Adding or changing a dataset</h4>
-    <p>Everything is registry-driven. To expose a new table, add one dict to <code>src/web/api_gateway/registry.py</code>:</p>
-<pre>dict(id='mymodule.mytable',                 <span class="c"># id decides URL: /api/v1/mymodule/mytable</span>
-     path='data/site/my_new_table.tsv',     <span class="c"># relative to the repo root</span>
-     format='tsv',                          <span class="c"># tsv | csv | json_list | custom(records=fn)</span>
-     pk='ID', filter=['Family'], search=['Name'], numeric=['Score'],
-     description='…')</pre>
-    <p>Complex tables (joins, flattened JSON trees) register a <code>records=</code> generator instead of a path.
-      The catalog (<code>GET /api/v1</code>), the OpenAPI spec and this page all render from the registry —
-      they update themselves. See <code>src/web/api_gateway/README.md</code> for the full guide and
-      <code>src/web/api_gateway/smoke_test.py</code> for the endpoint test harness.</p>
-  </div>
-
-  <div class="card">
-    <h4 data-i18n="Deployment recap|部署要点">Deployment recap</h4>
-<pre><span class="c"># on the ECS server, after syncing the repo:</span>
-cp src/web/api_gateway/api-gateway.service /etc/systemd/system/ &amp;&amp; systemctl daemon-reload &amp;&amp; systemctl enable --now api-gateway
-cp plant-virus.conf /etc/nginx/conf.d/plant-virus.conf &amp;&amp; nginx -t &amp;&amp; systemctl reload nginx
-python src/web/api_gateway/smoke_test.py http://127.0.0.1:5010    <span class="c"># verify + pre-warm all caches</span></pre>
-    <p>Environment: <code>PVDB_ROOT</code> (repo root, defaults to the parent directory) and
-      <code>PVDB_API_CACHE</code> (SQLite cache dir, defaults to <code>src/web/api_gateway/cache/</code>,
-      git-ignored, ≈390 MB when all datasets are warm).</p>
+    <p data-i18n="The REST API is a read-only gateway over the same curated datasets that power the website. Each request reads the current published snapshot, so API responses and web pages agree on counts and records.|REST API 是覆盖全站策展数据集的只读网关，与网站使用同一份数据。每次请求都读取当前发布的数据快照，因此 API 响应与网页的计数和记录保持一致。">The REST API is a read-only gateway over the same curated datasets that power the website. Each request reads the current published snapshot, so API responses and web pages agree on counts and records.</p>
+    <ul>
+      <li data-i18n="Every successful list response wraps rows in a predictable JSON envelope with pagination metadata in meta.|每个成功的列表响应都会把数据行放入统一的 JSON 信封，并在 meta 中给出分页信息。">Every successful list response wraps rows in a predictable JSON envelope with pagination metadata in <code>meta</code>.</li>
+      <li data-i18n="Data refreshes are published automatically with the website; there is no separate cache to clear or warm up.|数据更新随网站一同发布，无需另行清理缓存或预热。">Data refreshes are published automatically with the website; there is no separate cache to clear or warm up.</li>
+      <li data-i18n="The API is strictly read-only. To run an analysis, submit a job from the tool page or the analysis workbench.|API 严格只读。如需运行分析，请在工具页面或分析工作台提交任务。">The API is strictly read-only. To run an analysis, submit a job from the tool page or the analysis workbench.</li>
+      <li data-i18n="The OpenAPI specification and the endpoint catalog below always describe the current public datasets.|OpenAPI 规范与下方端点目录始终对应当前公开数据集。">The OpenAPI specification and the endpoint catalog below always describe the current public datasets.</li>
+    </ul>
   </div>
 
 <h2 class="sec" id="release-status" data-i18n="Check a release across clients|跨入口核对版本">Check a release across clients</h2>
@@ -287,7 +278,7 @@ python src/web/api_gateway/smoke_test.py http://127.0.0.1:5010    <span class="c
 <h2 class="sec" id="openapi" data-i18n="OpenAPI &amp; machine-readable resources|OpenAPI 与机器可读资源">OpenAPI &amp; machine-readable resources</h2>
   <div class="card">
     <ul style="padding-left:18px">
-      <li><a href="#openapi" data-i18n="API reference and versioned specifications|接口文档和版本规范">API reference and versioned specifications</a><span class="admin-only"> · <a href="/api/v1">Internal catalog</a></span></li>
+      <li><a href="#openapi" data-i18n="API reference and versioned specifications|接口文档和版本规范">API reference and versioned specifications</a><span class="admin-only"></span></li>
       <li>OpenAPI 3.0.3 spec: <span class="ep"><a href="/api/v1/openapi.json">GET /api/v1/openapi.json</a></span>
         or <span class="ep"><a href="/api/v1/openapi.yaml">GET /api/v1/openapi.yaml</a></span>
         (stable operationIds, error schemas, <code>x-dataset-id</code> metadata)</li>
@@ -337,9 +328,9 @@ python src/web/api_gateway/smoke_test.py http://127.0.0.1:5010    <span class="c
 <pre>python skills/install.py --target project</pre>
     <p>Download bundle: <a href="/downloads/pvdp-agent-skills.zip">pvdp-agent-skills.zip</a>
       (all three skills + dataset reference + CLI + installer, ~36 KB).</p>
-<p>README: <code>skills/README.md</code></p>
+<p>The download bundle includes a README and usage notes.</p>
 </div>
-<h2 id="clients" class="sec" data-i18n="Which client do I need?|如何选择客户端？">Which client do I need?</h2><div class="card"><p  data-i18n="Public client notes · 2026.12.18. The downloadable connector defines the public tool list. Development versions may differ. A listed tool does not grant access.|公开客户端说明 · 2026.12.18。以可下载连接器为公开工具清单依据；开发版可能不同。列出工具不表示授予访问权限。">Public client notes · 2026.12.18. The downloadable connector defines the public tool list. Development versions may differ. A listed tool does not grant access.</p><p  data-i18n="For a browser, type /status on the homepage. For scripts, read the REST status document. A desktop MCP client can read pvdb://stats/platform through the local connector. A skills-enabled agent may use the packaged CLI. Compare the same edition and digest, not just the display name.|浏览器可在首页输入 /status；脚本可读取 REST 状态文档。桌面 MCP 客户端可通过本地连接器读取 pvdb://stats/platform；支持技能包的智能体可使用包内命令行工具。核对版本及摘要，而不只看名称。">For a browser, type /status on the homepage. For scripts, read the REST status document. A desktop MCP client can read pvdb://stats/platform through the local connector. A skills-enabled agent may use the packaged CLI. Compare the same edition and digest, not just the display name.</p><div class="links"><a href="/help/client-manifest.json" data-i18n="Package checksums · JSON|安装包摘要 · JSON">Package checksums · JSON</a>
+<h2 id="clients" class="sec" data-i18n="Which client do I need?|如何选择客户端？">Which client do I need?</h2><div class="card"><p  data-i18n="Public client notes · 2026.12.18. The downloadable connector defines the public tool list. Other editions may differ. A listed tool does not grant access.|公开客户端说明 · 2026.12.18。以可下载连接器为公开工具清单依据；开发版可能不同。列出工具不表示授予访问权限。">Public client notes · 2026.12.18. The downloadable connector defines the public tool list. Other editions may differ. A listed tool does not grant access.</p><p  data-i18n="For a browser, type /status on the homepage. For scripts, read the REST status document. A desktop MCP client can read pvdb://stats/platform through the local connector. A skills-enabled agent may use the packaged CLI. Compare the same edition and digest, not just the display name.|浏览器可在首页输入 /status；脚本可读取 REST 状态文档。桌面 MCP 客户端可通过本地连接器读取 pvdb://stats/platform；支持技能包的智能体可使用包内命令行工具。核对版本及摘要，而不只看名称。">For a browser, type /status on the homepage. For scripts, read the REST status document. A desktop MCP client can read pvdb://stats/platform through the local connector. A skills-enabled agent may use the packaged CLI. Compare the same edition and digest, not just the display name.</p><div class="links"><a href="/help/client-manifest.json" data-i18n="Package checksums · JSON|安装包摘要 · JSON">Package checksums · JSON</a>
 <a href="/help/agent-privacy.html" data-i18n="AI and agent privacy|AI 与智能体隐私">AI and agent privacy</a>
 <a href="/help/releases.html" data-i18n="Updates and definitions|更新与口径">Updates and definitions</a></div></div>
 <h2 class="sec" id="endpoints" data-i18n="Endpoint catalog|端点目录">Endpoint catalog</h2>
@@ -399,6 +390,19 @@ python src/web/api_gateway/smoke_test.py http://127.0.0.1:5010    <span class="c
     node.textContent = fallback;
     return node;
   }
+  function catalogDatasetId(endpoint) {
+    var ep = String(endpoint || '').split('?')[0].replace(/^\/api\/v1\//, '').replace(/^\/+/, '');
+    var parts = ep.split('/').filter(Boolean);
+    if (!parts.length) return '';
+    return parts.length > 1 ? parts[0] + '.' + parts.slice(1).join('.') : parts[0];
+  }
+  function catalogRowId(ds, fallbackModule) {
+    if (ds && ds.id) return 'dataset-' + String(ds.id).replace(/[^A-Za-z0-9_.-]/g, '-');
+    var ep = ds && ds.endpoint ? ds.endpoint : '';
+    var id = catalogDatasetId(ep);
+    if (id && id.indexOf('.') < 0 && fallbackModule) id = fallbackModule + '.' + id;
+    return id ? 'dataset-' + id.replace(/[^A-Za-z0-9_.-]/g, '-') : '';
+  }
   fetch('/api/v1').then(function (r) { return r.json(); }).then(function (cat) {
     var root = document.getElementById('catalog');
     document.getElementById('status').textContent = '';
@@ -433,6 +437,8 @@ python src/web/api_gateway/smoke_test.py http://127.0.0.1:5010    <span class="c
       tbl.appendChild(hd);
       datasets.forEach(function (ds) {
         var tr = document.createElement('tr');
+        var rowId = catalogRowId(ds, m);
+        if (rowId) tr.id = rowId;
         var td1 = document.createElement('td');
         var epWrap = el('span', 'ep');
         epWrap.appendChild(makeLink(ds.endpoint, 'GET ' + (ds.endpoint || '')));
@@ -490,6 +496,8 @@ python src/web/api_gateway/smoke_test.py http://127.0.0.1:5010    <span class="c
     ctbl.appendChild(chd);
     (cat.custom_endpoints || []).forEach(function (r) {
       var tr = document.createElement('tr');
+      var customId = catalogDatasetId(r.endpoint);
+      if (customId) tr.id = 'dataset-' + customId.replace(/[^A-Za-z0-9_.-]/g, '-');
       var td1 = document.createElement('td');
       var wrap = el('span', 'ep');
       var link = String(r.endpoint || '').replace(/\{[^}]+\}/g, '');
@@ -529,6 +537,19 @@ python src/web/api_gateway/smoke_test.py http://127.0.0.1:5010    <span class="c
     reset.addEventListener('click',clear);
     document.getElementById('catalog-tools').hidden=false;
     filter();
+    function revealDatasetFromHash(){
+      try{
+        var h=decodeURIComponent(location.hash||'');
+        if(h.indexOf('#dataset-')!==0)return;
+        var row=document.getElementById(h.slice(1));
+        if(!row)return;
+        var det=row.closest('details');if(det)det.open=true;
+        row.scrollIntoView({block:'center'});
+        row.style.background='#fff3bf';
+      }catch(e){}
+    }
+    window.addEventListener('hashchange',revealDatasetFromHash);
+    revealDatasetFromHash();
   }).catch(function () {
     document.getElementById('status').textContent = 'Catalog unavailable. The documentation above remains available.';
   });

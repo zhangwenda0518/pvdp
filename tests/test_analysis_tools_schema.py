@@ -82,7 +82,7 @@ def params_by_tool(tools):
 def test_schema_top_level_and_versions(schema):
     assert schema["schema"] == "pvdb-analysis-tools/1.0"
     assert schema["generated"] == "2026-12-17"
-    assert schema["data_version"] == "2026-12-07"
+    assert schema["data_version"] == "2026-12-21"
     general = schema["general"]
     assert isinstance(general, dict) and general
     assert general.get("title") and general.get("title_zh")
@@ -361,7 +361,7 @@ def _check_doc_head(html_text: str, canonical: str):
     assert '<meta property="og:description"' in html_text
     assert f'<meta property="og:url" content="{canonical}">' in html_text
     assert '<meta name="description"' in html_text
-    assert '<script src="/lib/site-nav.js?v=14"></script>' in html_text
+    assert re.search(r'<script src="/lib/site-nav\.js\?v=[0-9a-z]+"></script>', html_text)
     assert '<script src="/i18n.js?v=9"></script>' in html_text
     soup = BeautifulSoup(html_text, "html.parser")
     icons = soup.find_all("link", rel="icon")
@@ -372,12 +372,18 @@ def _check_doc_head(html_text: str, canonical: str):
 
 
 def test_generated_pages_head_bits_and_no_i18n_lt(schema):
+    # Generated help pages are user-facing: the registry metadata stays in the
+    # schema/data files, not in the rendered help text.
     for name, meta in GENERATED.items():
         text = meta["path"].read_text(encoding="utf-8")
         _check_doc_head(text, meta["canonical"])
-        assert schema["schema"] in text
-        assert schema["generated"] in text
-        assert schema["data_version"] in text
+        low = text.lower()
+        for internal in (
+            schema["schema"], "data/site/analysis_tools.json",
+            "python scripts/build_analysis_docs.py", "single source of truth",
+            "do not edit", "generated file", "generated on",
+        ):
+            assert internal.lower() not in low, (name, internal)
 
 
 def test_parameter_wiki_content(schema, tools):
@@ -468,12 +474,17 @@ def test_api_tools_content(tools):
         assert tid in ids, tid
     for token in (
         "/analyze/api/jobs", "/taxablast/api/jobs", "/tools/evolution/api/submit",
-        "python scripts/build_analysis_docs.py", "data/site/analysis_tools.json",
         "Launch-only", "curl", "FormData", "job.id", "job_id",
         "result_page", "202",
     ):
         assert token in text, token
-    assert "do not edit by hand" in text.lower() or "generated file" in text.lower()
+    low = text.lower()
+    for internal in (
+        "python scripts/build_analysis_docs.py", "data/site/analysis_tools.json",
+        "pvdb-analysis-tools/1.0", "do not edit by hand", "generated file",
+        "single source of truth", "generated on",
+    ):
+        assert internal not in low, internal
     for tid in LAUNCH_ONLY:
         assert tools[tid]["launch_url"] in text, tid
 
@@ -523,7 +534,7 @@ def test_analyze_page_head(schema):
     import re as _re
     assert _re.search(r'<script src="/lib/site-nav\.js\?v=[^"]+"></script>', text)
     assert '<script src="/i18n.js?v=9"></script>' in text
-    assert _re.search(r'<script src="/lib/help-assistant\.js(?:\?v=[^"]+)?" defer></script>', text)
+    assert not _re.search(r'<script src="/lib/help-assistant\.js', text)
     assert _re.search(r'(?:href="analyze\.css|href="/analyze/analyze\.css)(?:\?v=[^"]+)?"', text)
     assert _re.search(r'(?:src="app\.js|src="/analyze/app\.js)(?:\?v=[^"]+)?"', text)
     soup = BeautifulSoup(text, "html.parser")
@@ -532,9 +543,9 @@ def test_analyze_page_head(schema):
     assert icons[0].get("href") == "/favicon.svg"
     assert soup.title and soup.title.get_text().strip()
     assert not UNCLOSED_I18N.search(text)
-    # No external CDNs in the page.
+    # No external CDNs in the page (canonical/hreflang metadata links are same-site, not assets).
     for tag in soup.find_all(["script", "link", "img"]):
-        if tag.name == "link" and "canonical" in (tag.get("rel") or []):
+        if tag.name == "link" and ({"canonical", "alternate"} & set(tag.get("rel") or [])):
             continue
         url = tag.get("src") or tag.get("href") or ""
         assert not url.startswith(("http://", "https://", "//")), url

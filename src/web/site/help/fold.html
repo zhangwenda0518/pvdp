@@ -17,51 +17,80 @@
 <meta property="og:title" content="Batch Folding Queue Help">
 <meta property="og:description" content="Batch folding queue help: submitting jobs and reading queue states.">
 <meta property="og:url" content="https://plantvirusdb.top/help/fold.html">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://plantvirusdb.top/assets/og/pvdp-default.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Plant Virus Database Platform">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Batch Folding Queue Help">
 <meta name="twitter:description" content="Batch folding queue help: submitting jobs and reading queue states.">
+<meta name="twitter:image" content="https://plantvirusdb.top/assets/og/pvdp-default.png">
+<meta name="twitter:image:alt" content="Plant Virus Database Platform">
+<link rel="alternate" hreflang="en" href="https://plantvirusdb.top/help/fold.html?lang=en">
+<link rel="alternate" hreflang="zh-CN" href="https://plantvirusdb.top/help/fold.html?lang=zh">
+<link rel="alternate" hreflang="x-default" href="https://plantvirusdb.top/help/fold.html">
 <meta name="theme-color" content="#1a5276">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "WebPage",
+   "name": "Batch Folding Queue Help",
+   "url": "https://plantvirusdb.top/help/fold.html",
+   "description": "Batch folding queue help: submitting jobs and reading queue states.",
+   "inLanguage": [
+    "en",
+    "zh-CN"
+   ],
+   "isPartOf": {
+    "@type": "WebSite",
+    "name": "Plant Virus Database Platform",
+    "url": "https://plantvirusdb.top/"
+   },
+   "publisher": {
+    "@type": "Organization",
+    "name": "Plant Virus Database Platform",
+    "url": "https://github.com/zhangwenda0518/plant_virus_db_pipeline"
+   },
+   "alternateName": "批量折叠队列帮助"
+  }
+ ]
+}
+</script>
 <!--#[/site-meta]-->
 </head><body class="resources-suite help-detail">
-<script src="/lib/site-nav.js?v=14"></script>
+<script src="/lib/site-nav.js?v=5a02d12ba383"></script>
 <script src="/i18n.js?v=9"></script>
 
-<div class="resource-head detail-title"><a class="back-help" href="/help/" data-zh="← 帮助文档" data-i18n="← Help &amp; Documentation|← 帮助文档">← Help &amp; Documentation</a><h1 data-i18n="Batch Folding Queue (fold_web)|批量折叠队列 (fold_web)">Batch Folding Queue (fold_web)</h1><p>ColabFold console: collect → predict → ingest, for the UniProt Structure Atlas</p></div>
+<div class="resource-head detail-title"><a class="back-help" href="/help/" data-zh="← 帮助文档" data-i18n="← Help &amp; Documentation|← 帮助文档">← Help &amp; Documentation</a><h1 data-i18n="Batch Folding Queue|批量折叠队列">Batch Folding Queue</h1><p data-i18n="Bulk structure prediction queue for the UniProt Structure Atlas.|面向 UniProt 结构图谱的批量结构预测队列。">Bulk structure prediction queue for the UniProt Structure Atlas.</p></div>
 
 <div class="wrap">
 
-<h2>What it is</h2>
-<p>An <b>operations console</b> (module <code>src/tools/fold_web</code>) that closes the structure-coverage gap of the <a href="/help/uniprot3d.html" style="color:#1a5276">UniProt Structure Atlas</a>. It drives a single-worker job queue: <b>collect</b> (fetch FASTA from UniProt by accession) &rarr; <b>predict</b> (<code>colabfold_batch</code> subprocess) &rarr; <b>ingest</b> (best rank_001 model + mean pLDDT check) &rarr; <b>index update</b> (<code>structures_index.tsv</code> sources += <code>SELF</code>, model saved to <code>structures_selffold/</code>). Manual channels: upload FASTA, or upload a ColabFold results ZIP to ingest directly.</p>
-<div class="tip"><b>Where it runs (two deployments, 2026-10-07):</b> &nbsp;
-&#9312; <b>GPU server (full mode)</b> &mdash; all four stages live; bind <code>127.0.0.1:8800</code>, reach it via SSH forwarding <code>ssh -L 8800:127.0.0.1:8800 &lt;gpu-server&gt;</code>. &nbsp;
-&#9313; <b data-i18n="plantvirusdb.top (no-GPU mode, limited launch)|plantvirusdb.top（无 GPU 模式，限量开放）">plantvirusdb.top (no-GPU mode, limited launch)</b> &mdash; <a href="/foldweb/" style="color:#1a5276">https://plantvirusdb.top/foldweb/</a> behind Basic Auth (credentials in the local password manager). The <b>predict stage is disabled</b> there (no GPU; jobs fail with a notice), while <b>upload-results ZIP / Foldify export / coverage stats</b> work. After ingesting there, rerun <code>webapp/build_data.py</code> on the server so the online Atlas pages pick up the new coverage.</div>
+<h2 data-i18n="What it is|功能说明">What it is</h2>
+<p>The <b>Batch Folding Queue</b> is an operations workspace for closing structure-coverage gaps in the <a href="/help/uniprot3d.html" style="color:#1a5276">UniProt Structure Atlas</a>. Proteins move through four stages: <b>collect</b> sequences from UniProt by accession &rarr; <b>predict</b> structures with ColabFold &rarr; <b>review</b> the best-ranked model and its mean pLDDT confidence &rarr; <b>publish</b> accepted models into the structure atlas.</p>
+<p data-i18n="The queue is available to authorized operators of the platform.|该队列仅向平台授权的操作人员开放。">The queue is available to authorized operators of the platform.</p>
+<div class="tip"><b data-i18n="Access|访问方式">Access</b>: <span data-i18n="Sign in with an authorised account and open the queue workspace. If you do not see it, ask the platform operator to grant access.|请使用已授权的账号登录并打开队列工作区。如果看不到入口，请联系平台管理员开通权限。">Sign in with an authorised account and open the queue workspace. If you do not see it, ask the platform operator to grant access.</span></div>
 
 <h2 data-i18n="Quick Start|快速开始">Quick Start</h2>
 <ol>
-  <li><b>Coverage panel</b> (top) refreshes live: own-structure %, BFVD homolog %, per-species completeness</li>
-  <li><b>New job</b>: paste UniProt accessions (comma/space/newline separated). The input box validates format and de-duplicates as you type. "<span data-i18n="Fill all pending|填入全部待预测">填入全部待预测</span>" loads the full pending list (3,698 proteins) after a confirmation</li>
-  <li><b>Upload FASTA</b>: bring-your-own sequences (title line must be the accession); drag-and-drop supported, upload progress shown</li>
-  <li><b>Upload results ZIP</b>: ran ColabFold elsewhere (or via Foldify)? Pack the output directory and ingest directly</li>
-  <li><b>Job table</b>: filter by status (running / done / failed), follow per-job logs (auto-scroll), retry failed jobs, delete finished ones</li>
+  <li><b data-i18n="Coverage panel|覆盖面板">Coverage panel</b>: <span data-i18n="shows solved-structure percentage, homology-model coverage and per-species completeness, and refreshes automatically.|显示已解析结构占比、同源模型覆盖度与各物种完整度，并自动刷新。">shows solved-structure percentage, homology-model coverage and per-species completeness, and refreshes automatically.</span></li>
+  <li><b data-i18n="New job|新建任务">New job</b>: <span data-i18n="paste UniProt accessions separated by commas, spaces or new lines. The input box validates the format and removes duplicates as you type. Fill all pending loads the full pending list after a confirmation.|粘贴 UniProt 登录号，可用逗号、空格或换行分隔。输入框会即时校验格式并去重。“填入全部待预测”会在确认后载入完整待预测列表。">paste UniProt accessions separated by commas, spaces or new lines. The input box validates the format and removes duplicates as you type. “Fill all pending” loads the full pending list after a confirmation.</span></li>
+  <li><b data-i18n="Upload FASTA|上传 FASTA">Upload FASTA</b>: <span data-i18n="bring your own sequences. The title line must be the UniProt accession; drag-and-drop is supported and progress is shown while uploading.|可上传自有序列。标题行必须是 UniProt 登录号；支持拖放上传并显示上传进度。">bring your own sequences. The title line must be the UniProt accession; drag-and-drop is supported and progress is shown while uploading.</span></li>
+  <li><b data-i18n="Upload results ZIP|上传结果 ZIP">Upload results ZIP</b>: <span data-i18n="already ran ColabFold elsewhere or used Foldify? Pack the output directory as a ZIP and upload it to publish the models directly.|如果已在其他环境运行 ColabFold 或使用 Foldify，把输出目录打包为 ZIP 上传，即可直接入库。">already ran ColabFold elsewhere or used Foldify? Pack the output directory as a ZIP and upload it to publish the models directly.</span></li>
+  <li><b data-i18n="Job table|任务列表">Job table</b>: <span data-i18n="filter by status (running, done or failed), follow per-job logs, retry failed jobs and remove finished entries from the list.|可按状态（运行中、已完成、失败）筛选，查看单个任务日志，重试失败任务，并删除已结束的列表项。">filter by status (running, done or failed), follow per-job logs, retry failed jobs and remove finished entries from the list.</span></li>
 </ol>
 
-<h2>Foldify manual channel</h2>
-<p>For small top-ups without the GPU box: the export button packages pending &le;600 aa sequences into 100-per-file FASTA blocks with a manifest. Submit them manually at <a href="https://foldify-open.cloud.e-infra.cz/" style="color:#1a5276">Foldify</a> (free, no login, concurrency 5, no API), then upload the resulting ZIP back here. <b>Do not automate bulk submissions</b> against Foldify &mdash; fair-use limits; the bulk (3,394 proteins) belongs on local ColabFold.</p>
+<h2 data-i18n="Manual Foldify channel|手动 Foldify 通道">Manual Foldify channel</h2>
+<p data-i18n="For small top-ups, the export button packages pending proteins of at most 600 aa into FASTA blocks of 100 sequences each, with a manifest. Submit them manually at Foldify (free, no login, concurrency 5, no API), then upload the resulting ZIP back here. Do not automate bulk submissions against Foldify — respect its fair-use limits; large batches belong in the platform queue.|少量补测可使用导出功能：待预测且不超过 600 aa 的蛋白会按每 100 条一个 FASTA 文件打包，并附清单。请在 Foldify（免费、无需登录、并发 5、无 API）手动提交，再把得到的 ZIP 上传回来。请勿对 Foldify 自动化批量提交——遵守其合理使用限制；大批量任务应在平台队列中运行。">For small top-ups, the export button packages pending proteins of at most 600 aa into FASTA blocks of 100 sequences each, with a manifest. Submit them manually at <a href="https://foldify-open.cloud.e-infra.cz/" target="_blank" rel="noopener" style="color:#1a5276">Foldify</a> (free, no login, concurrency 5, no API), then upload the resulting ZIP back here. Do not automate bulk submissions against Foldify — respect its fair-use limits; large batches belong in the platform queue.</p>
 
-<h2>Scope &amp; limits</h2>
+<h2 data-i18n="Scope &amp; limits|范围与限制">Scope &amp; limits</h2>
 <div class="detail-scroll" tabindex="0"><table>
-<tr><th>Case</th><th>Guidance</th></tr>
-<tr><td>304 polyproteins &gt;2,700 aa</td><td>Not folded directly; split into domains first (list in <code>colabfold_input/batch_polyprotein/</code>). AF3 token budget can take the longest (3,471 aa) if you accept the cost &mdash; see the AlphaFast channel in the module README</td></tr>
-<tr><td>~55 proteins &lt;50 aa</td><td>Runnable but of limited reference value</td></tr>
-<tr><td>Job logs &amp; workdirs</td><td>Kept under <code>colabfold_input/jobs/</code>; the queue database is <code>colabfold_input/fold_jobs.db</code> (SQLite). Delete jobs in the UI removes the record, not the files</td></tr>
+<tr><th data-i18n="Case|情况">Case</th><th data-i18n="Guidance|说明">Guidance</th></tr>
+<tr><td>304 polyproteins &gt;2,700 aa</td><td>Not folded directly; split into domains first. Very long sequences may need a dedicated AlphaFold3-class run if you accept the cost.</td></tr>
+<tr><td>~55 proteins &lt;50 aa</td><td>Runnable, but of limited reference value.</td></tr>
+<tr><td>Job logs and working files</td><td>Kept in the queue workspace. Deleting a job in the interface removes its queue record, not its stored result files.</td></tr>
 </table></div>
-
-<h2>Configuration (environment variables)</h2>
-<ul>
-  <li><code>FOLDWEB_MODULE_DIR</code> &mdash; data module root (default <code>../../src/tools/uniprot_structures</code>)</li>
-  <li><code>FOLDWEB_PREDICT_CMD</code> &mdash; predict command template with <code>{input}</code>/<code>{output}</code> placeholders (default uses <code>colabfold_batch --msa-mode mmseqs2_uniref_env --num-models 3 --num-recycle 3 --model-type alphafold2_ptm --rank plddt</code>)</li>
-  <li><code>FOLDWEB_HOST</code> / <code>FOLDWEB_PORT</code> &mdash; bind address (default <code>127.0.0.1:8800</code>)</li>
-</ul>
 
 </div>
 <footer data-i18n="Plant Virus Database Platform|植物病毒数据库平台">Plant Virus Database Platform</footer>

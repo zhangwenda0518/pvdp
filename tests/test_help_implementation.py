@@ -131,7 +131,8 @@ def test_implementation_head_metadata() -> None:
     scripts = re.findall(r'<script[^>]+src="([^"]+)"', html)
     assert any(x.startswith("/lib/site-nav.js?v=") for x in scripts)
     assert "/i18n.js?v=9" in scripts
-    assert "2026-12-17" in html
+    assert re.search(r"Last updated: <b>\d{4}-\d{2}-\d{2}</b>", html)
+    assert "2026-12-17" not in html
     assert not UNCLOSED_I18N.search(html)
 
 
@@ -152,39 +153,41 @@ def test_implementation_svg_diagram() -> None:
     assert svg.get("aria-labelledby")
 
     diagram_text = svg.get_text(" ", strip=True)
+    # The visitor-facing architecture diagram: browsers, the public platform
+    # and the curated snapshot. It must stay free of implementation details.
     for needle in (
         "Browser",
-        "nginx",
-        "src/web/site/",
-        "API Gateway",
-        ":5010",
-        "tools/vgv_jobs",
-        ":8072",
-        "/tools/evolution/api/",
-        "/tools/vgv/api/",
-        "/task-center/",
-        "/account/",
-        "/submit/api/",
-        "job_registry/jobs.sqlite",
-        "tools/analyze_jobs",
-        ":8073",
-        "/analyze/api/",
-        "summary.tsv",
-        "blocks.json",
-        "manifest.json",
-        "uncertain/",
-        "TaxaBLAST :5031",
-        "Virus-Identify :5004",
-        "ORF / Protein annotation :8160",
-        "Primers :5000",
-        "Knowledge RAG :5002",
-        "Literature :5003",
-        "Storage & artifacts",
-        "WASM",
-        "no upload",
-        "Legend",
+        "Browser-local tools",
+        "HTTPS",
+        "Static data & docs",
+        "REST API v1",
+        "Analysis jobs",
+        "AI assistant & MCP",
+        "Curated data snapshot",
+        "No upload",
+        "no server compute",
+        "101 tools",
     ):
         assert needle in diagram_text, f"architecture diagram missing: {needle!r}"
+
+    for internal in (
+        "nginx",
+        "gunicorn",
+        "uvicorn",
+        "systemd",
+        "127.0.0.1",
+        "localhost",
+        ":5010",
+        ":5031",
+        ":8073",
+        "src/web",
+        "/opt/",
+        "jobs.sqlite",
+        "tools/vgv_jobs",
+        "tools/analyze_jobs",
+        "SQLite",
+    ):
+        assert internal.lower() not in diagram_text.lower(), f"diagram leaks internals: {internal!r}"
 
 
 def test_implementation_links_and_content() -> None:
@@ -197,27 +200,86 @@ def test_implementation_links_and_content() -> None:
         "/help/parameter-wiki.html",
         "/help/output-formats.html",
         "/help/api-tools.html",
+        "/help/api.html",
+        "/help/mcp.html",
+        "/help/agent-privacy.html",
         "/help/#methods",
         "/help/#quickstart",
+        "/help/#version",
+        "/help/#boundaries",
+        "/help/#limitations",
         "/help/tutorial-zh.html",
-        "/analyze/",
         "/examples/",
         "/statistics/",
         "/statistics/coverage/",
-        "/task-center/",
-        "/task-center/?jobID=",
-        "/api/v1/",
-        "/numbers.html",
         "/evidence/",
         "/citation.html",
+        "/agent/",
+        "/privacy.html#retention",
     ):
         assert href in hrefs, f"missing required link: {href}"
 
     # The stale per-page methods URL must not be linked; use /help/#methods.
     assert not any("methods.html" in href for href in hrefs)
 
+    for tag in soup(["script", "style"]):
+        tag.decompose()
+    plain = soup.get_text(" ", strip=True)
+
     for needle in (
-        "DATA_VERSION",
+        "Data pipeline",
+        "How the platform is organized",
+        "Job lifecycle & Task Center",
+        "Module & service map",
+        "AI assistant & hosted MCP",
+        "Boundaries & reproducibility",
+        "capability link",
+        "/api/v1/",
+        "/task-center/api/lookup?jobID=",
+        "/task-center/api/queue",
+        "/analyze/api/jobs",
+        "/taxablast/api/jobs",
+        "/tools/evolution/api/submit",
+        "summary.tsv",
+        "blocks.json",
+        "manifest.json",
+        "uncertain/",
+        "download.zip",
+        "3 MB",
+        "90 days",
+        "pvdb_ak_...",
+    ):
+        assert needle in plain, f"implementation page missing: {needle!r}"
+
+    # All tool/module families are represented in the service map.
+    for needle in (
+        "Static docs & Help",
+        "REST API v1",
+        "Task Center",
+        "Analyze workbench",
+        "Virus-Evolution / VGV",
+        "TaxaBLAST",
+        "Virus-Identify (Identify)",
+        "ORF & Protein Annotation",
+        "Detection Primers",
+        "Knowledge RAG",
+        "Literature Tracker",
+        "PV-miRNA (PAMIRDB)",
+        "Protein structures & docking",
+        "Explore & virus profiles",
+        "Browser-local WASM tools",
+        "AI assistant & hosted MCP",
+        "/tools/wasm-consensus/",
+        "/tools/sdt/",
+        "/tools/phylo/",
+        "/tools/walrus/",
+    ):
+        assert needle in plain, f"module map missing: {needle!r}"
+
+    # Developer, deployment and repository details must not leak back in.
+    low = html.lower()
+    for internal in (
+        "data_version",
         "pvdb_jobs",
         "registry.py",
         "store.py",
@@ -226,42 +288,23 @@ def test_implementation_links_and_content() -> None:
         "tools/vgv_jobs",
         "pvdb_retention.py",
         "pvdb_guest",
-        "/api/v1/",
-        "/analyze/api/",
-        "/task-center/api/lookup?jobID=",
-        "/task-center/api/queue",
-        "/taxablast/api/jobs",
-        "/tools/evolution/api/submit",
-        "/task-center/?jobID=",
-        "3 days",
-        "DATA_VERSION",
+        "pvdb_root",
+        "systemd",
+        "gunicorn",
+        "uvicorn",
+        "nginx",
+        "sqlite",
+        "127.0.0.1",
+        "localhost",
+        "src/web",
+        "/opt/",
+        "run_pipeline",
+        "foldweb",
         "2026-12-17",
-        "No third-party trackers",
+        "dataset catalog + docs",
+        "single source of truth",
     ):
-        assert needle in html, f"implementation page missing: {needle!r}"
-
-    # All tool/module families from the assignment are represented in the table.
-    for needle in (
-        "REST API v1 Gateway",
-        "Task Center",
-        "Analyze workbench",
-        "Virus-Evolution / VGV",
-        "TaxaBLAST",
-        "Virus-Identify (Identify)",
-        "ORF &amp; Protein Annotation",
-        "Detection Primers",
-        "Knowledge RAG",
-        "Literature Tracker",
-        "PV-miRNA (PAMIRDB)",
-        "Protein structures &amp; docking",
-        "Explore &amp; virus profiles",
-        "Browser-local WASM tools",
-        "wasm-consensus",
-        "/tools/sdt/",
-        "/tools/phylo/",
-        "/tools/walrus/",
-    ):
-        assert needle in html, f"module map missing: {needle!r}"
+        assert internal.lower() not in low, f"implementation page leaks internals: {internal!r}"
 
 
 def test_implementation_markup_balance() -> None:
@@ -303,7 +346,6 @@ def test_help_pages_have_no_stale_registry_counts() -> None:
     html = IMPL.read_text(encoding="utf-8")
     assert "101-tool" in html
     assert "101 tools" in html and "101 个工具" in html
-    assert "dataset catalog + docs" in html
 
 
 def test_no_new_backup_files() -> None:

@@ -12,7 +12,7 @@ import json
 import re
 from pathlib import Path
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment, Doctype
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "src" / "web" / "site"
@@ -165,3 +165,80 @@ def test_literature_pages_use_current_live_counts():
         assert "33,557" in text and "7,023" in text and "2026-12-14" in text, name
         for stale in ("33,546", "7,013", "6,525"):
             assert stale not in text, (name, stale)
+
+
+# ---------------------------------------------------------------------------
+# Help pages are written for visitors: no repository paths, server topology,
+# deployment commands or developer/debugging notes.
+# ---------------------------------------------------------------------------
+
+_DEV_SCAN_ATTRS = (
+    "data-i18n", "data-i18n-html", "data-i18n-ph", "data-i18n-title",
+    "data-i18n-doc", "data-i18n-aria", "title", "aria-label", "alt", "placeholder",
+)
+
+_DEV_PATTERNS = (
+    ("repository path", re.compile(
+        r"(?<![\w/.-])(?:src|scripts|tests|publication|data/site|data/modules|data/eval|kb)/[\w./{}-]+")),
+    ("loopback or port", re.compile(
+        r"(?<![\w.])(?:127\.0\.0\.1|localhost|0\.0\.0\.0|:\d{4,5}\b|loopback)")),
+    ("deployment stack", re.compile(
+        r"\b(?:systemd|systemctl|gunicorn|uvicorn|nginx|journalctl|supervisor|rsync|sudo|root@)\b"
+        r"|ssh -L|port forwarding", re.I)),
+    ("internal database", re.compile(
+        r"\b(?:sqlite3?|WAL mode|journal_mode|\.sqlite\d?|PVDB_ROOT|PVDB_API_CACHE|"
+        r"FOLDWEB_\w+|PVDB_AGENT_ADMIN_KEY)\b", re.I)),
+    ("internal filesystem path", re.compile(
+        r"(?:/opt/|/var/lib/|/srv/|/home/|~/|/etc/|[A-Za-z]:\\|\.service\b|\.conf\b)")),
+    ("developer wording", re.compile(
+        r"\b(?:single source of truth|do not edit(?: by hand)?|generated file|source tree|"
+        r"CI checks?|check_docs|smoke[ _]tests?|smoke_run|unit tests?|regression tests?|"
+        r"TODO|FIXME|debug|internal catalog|internal only|admin-only|admin only|"
+        r"run_pipeline|build_data\.py|dev environment|production hardware|"
+        r"analysis_tools\.json|pvdb-analysis-tools)\b", re.I)),
+    ("DATA_VERSION", re.compile(r"\bDATA_VERSION\b")),
+    ("build command", re.compile(
+        r"\b(?:python3?|pytest)\s+(?:-m\s+)?[\w./-]+\.py\b|\bpytest\b"
+        r"|\b(?:bash|zsh)\s+[\w./-]+|\b(?:npm|pnpm|yarn)\s+(?:run|install|ci|test)\b"
+        r"|\b(?:node|npx)\s+[\w./-]+\.(?:js|mjs|cjs)\b")),
+)
+
+
+def _help_scan_texts(soup: BeautifulSoup) -> list[str]:
+    for bad in soup(["script", "style", "noscript"]):
+        bad.decompose()
+    for comment in soup.find_all(string=lambda s: isinstance(s, (Comment, Doctype))):
+        comment.extract()
+    nodes = [" ".join(text.split()) for text in soup.find_all(string=True)]
+    for el in soup.find_all(True):
+        for attr in _DEV_SCAN_ATTRS:
+            value = el.get(attr)
+            if isinstance(value, str) and value.strip():
+                nodes.append(" ".join(value.split()))
+    return nodes
+
+
+def _dev_detail_allowed(label: str, matched: str, window: str) -> bool:
+    if label == "build command":
+        # Client-side commands run from the downloadable bundle are user instructions.
+        return matched.startswith("python skills/")
+    if label == "internal database":
+        if "FTS5" in window:  # conversation_search tool description
+            return True
+        if "SQLite" in window and ("local SQLite" in window or "本地 SQLite" in window):
+            return True  # third-party NCBImeta description
+    return False
+
+
+def test_help_pages_are_free_of_developer_and_debug_details():
+    hits: list[str] = []
+    for page in sorted(HELP.glob("*.html")):
+        soup = BeautifulSoup(page.read_text(encoding="utf-8"), "html.parser")
+        for text in _help_scan_texts(soup):
+            for label, pattern in _DEV_PATTERNS:
+                for match in pattern.finditer(text):
+                    window = text[max(0, match.start() - 60): match.end() + 60]
+                    if _dev_detail_allowed(label, match.group(0), window):
+                        continue
+                    hits.append(f"{page.name} [{label}] {match.group(0)!r} in ...{window.strip()[:140]}...")
+    assert not hits, "developer/debug details leaked into help pages:\n" + "\n".join(hits)

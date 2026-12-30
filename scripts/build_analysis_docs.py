@@ -16,6 +16,7 @@ Run from anywhere:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
 import os
@@ -26,6 +27,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = ROOT / "data" / "site" / "analysis_tools.json"
 SITE = "https://plantvirusdb.top"
+NAV_JS = ROOT / "src/web/site/lib/site-nav.js"
+NAV_VER = hashlib.sha256(NAV_JS.read_bytes()).hexdigest()[0:12] if NAV_JS.exists() else "14"
 
 OUTPUTS = {
     "parameter-wiki": ROOT / "src/web/site" / "help" / "parameter-wiki.html",
@@ -234,7 +237,7 @@ def page(title_en: str, title_zh: str, desc: str, canonical_path: str,
         '<meta name="viewport" content="width=device-width,initial-scale=1.0">',
         '<title data-i18n="%s">%s</title>' % (esc(title), esc(title_en)),
         '<link rel="icon" type="image/svg+xml" href="/favicon.svg">',
-        '<script src="/lib/site-nav.js?v=14"></script>',
+        '<script src="/lib/site-nav.js?v=%s"></script>' % NAV_VER,
         '<script src="/i18n.js?v=9"></script>',
         "<style>%s</style>" % CSS,
         '<style>html:lang(zh) [data-ui-lang="en"],html:not(:lang(zh)) [data-ui-lang="zh"]{display:none!important}</style>',
@@ -291,21 +294,6 @@ def hero_block(eyebrow: str, h1_en: str, h1_zh: str, lead_en: str, lead_zh: str,
     )
 
 
-def version_badge(schema: dict[str, Any]) -> str:
-    return (
-        '<div class="legend">%s · <span data-i18n="Schema|架构">Schema</span> %s · '
-        '<span data-i18n="Generated|生成日期">Generated</span> %s · '
-        '<span data-i18n="Data version|数据版本">Data version</span> %s · '
-        '<span data-i18n="Source|来源">Source</span> %s</div>'
-    ) % (
-        '<b>%s</b>' % inline_bilingual("PVDP · Analysis tools registry", "PVDP · 分析工具注册表"),
-        code(schema.get("schema", "")),
-        code(schema.get("generated", "")),
-        code(schema.get("data_version", "")),
-        code("data/site/analysis_tools.json"),
-    )
-
-
 def toc(items: list[tuple[str, str]], translations: dict[str, str] | None = None) -> str:
     rendered = []
     for label, anchor in items:
@@ -357,7 +345,7 @@ def build_parameter_wiki(schema: dict[str, Any]) -> str:
         ],
     )
 
-    body_parts: list[str] = [version_badge(schema)]
+    body_parts: list[str] = []
     toc_items: list[tuple[str, str]] = [("General options", "general")]
     toc_translations: dict[str, str] = {"general": "通用选项"}
     for sec in general.get("sections") or []:
@@ -494,7 +482,7 @@ def build_parameter_wiki(schema: dict[str, Any]) -> str:
     return page(
         "Parameter Wiki — PVDP",
         "参数百科 — PVDP",
-        "Generated parameter reference for the PVDP analysis workflow and tool pages: type, default, range or options and help text from data/site/analysis_tools.json.",
+        "Parameter reference for the PVDP analysis workflow and tool pages: type, default, range or options, and plain-language help for every setting.",
         "/help/parameter-wiki.html",
         hero,
         "\n".join(body_parts),
@@ -518,7 +506,7 @@ def build_output_formats(schema: dict[str, Any]) -> str:
         ],
     )
 
-    parts: list[str] = [version_badge(schema)]
+    parts: list[str] = []
     toc_items: list[tuple[str, str]] = [("General conventions", "conventions")]
     toc_translations: dict[str, str] = {"conventions": "通用输出约定"}
     for tool in tools:
@@ -620,7 +608,7 @@ def build_output_formats(schema: dict[str, Any]) -> str:
     return page(
         "Output Formats — PVDP",
         "输出格式 — PVDP",
-        "Generated reference for analysis-tool output files, manifest and summary conventions, provenance columns, directory trees and downstream notes.",
+        "Reference for analysis-tool output files: manifest and summary conventions, provenance columns, directory trees and downstream notes.",
         "/help/output-formats.html",
         hero,
         "\n".join(parts),
@@ -668,15 +656,7 @@ def build_api_tools(schema: dict[str, Any]) -> str:
         ],
     )
 
-    parts: list[str] = [version_badge(schema)]
-    parts.append(
-        '<div class="legend warn">%s %s <code>python scripts/build_analysis_docs.py</code> %s</div>'
-        % (
-            bi("Generated file — do not edit by hand.", "自动生成文件——请勿手动修改。"),
-            bi("This page and the parameter/output help pages are generated from data/site/analysis_tools.json. Regenerate with", "本页及参数/输出帮助页由 data/site/analysis_tools.json 生成。重新生成命令："),
-            bi("; add --check to verify that committed HTML is up to date.", "；添加 --check 可核验已提交 HTML 是否最新。"),
-        )
-    )
+    parts: list[str] = []
     toc_items: list[tuple[str, str]] = [("Tool overview", "overview")]
     toc_translations: dict[str, str] = {"overview": "工具总览", "launch-only": "仅启动工具"}
     for tool in tools:
@@ -964,8 +944,8 @@ def build_api_tools(schema: dict[str, Any]) -> str:
     launch_tools = [t for t in tools if (t.get("submit") or {}).get("mode") == "launch"]
     parts.append(
         '<p>%s</p>' % bilingual(
-            "These tools have submit.mode = \"launch\": the wizard copies the FASTA to the clipboard (best-effort) and opens the tool's own page in a new tab. There is no unified programmatic job endpoint for them; configure and run them on their page.",
-            "以下工具的 submit.mode 为 \"launch\"：向导会尽力把 FASTA 复制到剪贴板，并在新标签页打开工具自身页面。它们没有统一的程序化任务端点，请在各自页面配置并运行。",
+            "These tools run on their own page: the workbench copies the FASTA to the clipboard (best-effort) and opens the tool in a new tab. They do not offer a unified job endpoint; configure and run them on their page.",
+            "以下工具在各自页面运行：工作台会尽力把 FASTA 复制到剪贴板，并在新标签页打开对应工具。它们不提供统一的任务端点，请在各自页面配置并运行。",
         )
     )
     lrows = []
@@ -996,7 +976,7 @@ def build_api_tools(schema: dict[str, Any]) -> str:
     return page(
         "API & Tool Endpoints — PVDP",
         "API 与工具端点 — PVDP",
-        "Generated execution contracts for PVDP analysis tools: launch URLs, submit endpoints, request fields, response fields and curl/JavaScript examples for end_to_end, TaxaBLAST and Evolution.",
+        "Execution reference for PVDP analysis tools: launch URLs, submit endpoints, request and response fields, and copy-ready curl and JavaScript examples.",
         "/help/api-tools.html",
         hero,
         "\n".join(parts),
