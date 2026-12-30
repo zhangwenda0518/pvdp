@@ -7,7 +7,8 @@ Runs, from the repository root:
   2. public metadata contract (scripts/test_public_metadata.py; needs the two client zips under
      src/web/site/downloads/, which are build artifacts excluded from git -> reported as SKIP in CI)
   3. MCP tool table contract  (src/agent/agent_runtime/check_docs.py)
-  4. full-site quality gate   (scripts/check_site_quality.py --quiet)
+  4. full-site quality gate   (scripts/check_site_quality.py --quiet; needs the deploy-time data snapshot
+     and download bundles under src/web/site/, which are not part of a bare git checkout -> SKIP there)
   5. contract tests           (analysis tools / help implementation / public help / facts / static manifest / snapshot)
 
 Exit code 0 only when every runnable step passes (unavailable optional inputs are listed as SKIP).
@@ -41,7 +42,8 @@ STEPS = [
     ("public-metadata", [sys.executable, "scripts/test_public_metadata.py"],
      ("src/web/site/downloads/pvdp-mcp.zip", "src/web/site/downloads/pvdp-agent-skills.zip")),
     ("mcp-tool-contract", [sys.executable, "src/agent/agent_runtime/check_docs.py"], ()),
-    ("site-quality", [sys.executable, "scripts/check_site_quality.py", "--quiet"], ()),
+    ("site-quality", [sys.executable, "scripts/check_site_quality.py", "--quiet"],
+     ("src/web/site/data/Plant_Virus_Ref.nr.fasta", "src/web/site/downloads/qpd_regulation_files.zip")),
     ("help-contract-tests", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
                               "tests/test_analysis_tools_schema.py",
                               "tests/test_help_implementation.py",
@@ -77,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in passed:
         print(f"  PASS  {name}")
     for name in skipped:
-        print(f"  SKIP  {name} (build artifacts not present; run locally after building the client packages)")
+        print(f"  SKIP  {name} (optional deploy/build artifacts not present in this checkout)")
     for name in failed:
         print(f"  FAIL  {name}")
     print(f"\n{len(passed)}/{len(STEPS)} steps passed, {len(skipped)} skipped, {len(failed)} failed")
