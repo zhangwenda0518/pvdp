@@ -1,7 +1,7 @@
 {
   "schema": "pvdb-static-manifest/1",
-  "version": "202612300114",
-  "buildTime": "2026-12-30T15:24:54Z",
+  "version": "202612300115",
+  "buildTime": "2026-12-30T15:47:00Z",
   "roots": [
     "/lib",
     "/analyze",
@@ -20,7 +20,7 @@
     "/data/browser_tool_runners.json"
   ],
   "file_count": 429,
-  "total_bytes": 33164446,
+  "total_bytes": 33164456,
   "files": [
     {
       "path": "/404.html",
@@ -345,7 +345,7 @@
     {
       "path": "/help/api-tools.html",
       "size": 71489,
-      "sha256": "c48735e84096ea36f74733aa8ff1e103dca96e5ae98ee446df1422fd4e1c9a03"
+      "sha256": "d997efe841f222a51c8496eaf878dbc2a61b8450296df58f399e413f5ada2490"
     },
     {
       "path": "/help/api.html",
@@ -635,7 +635,7 @@
     {
       "path": "/help/output-formats.html",
       "size": 92960,
-      "sha256": "a0ee5711ac47a1a937389fddf6c902486d7c6c1fcd9be482991128e9c4f4d104"
+      "sha256": "4a83e511260ac9286eae5772aec275ed6ebd720aeb8d97882309fc44398b3382"
     },
     {
       "path": "/help/pamirdb.html",
@@ -645,7 +645,7 @@
     {
       "path": "/help/parameter-wiki.html",
       "size": 92186,
-      "sha256": "313206ae463446e2f534b4890af5590115da05b88b808e00176f8aa240bce38f"
+      "sha256": "658ddb053fe17ab45be6d24cf67bbce5de2fa67e93b0be61017311603c5cf804"
     },
     {
       "path": "/help/photos.html",
@@ -1789,8 +1789,8 @@
     },
     {
       "path": "/lib/site-nav.js",
-      "size": 89966,
-      "sha256": "3863714b6cad23d1502ae7b8353a2c378f37fbdba4e4af9db1b894d886511f33"
+      "size": 89976,
+      "sha256": "492d96a677249ba22d4efe9e6aa757d80d9df6156cf220a6a1707588ee518572"
     },
     {
       "path": "/lib/site-version.js",
