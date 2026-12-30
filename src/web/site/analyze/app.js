@@ -22,6 +22,10 @@
   var RESULT_TIMEOUT_MS = 30 * 60 * 1000;
   var ACTIVE_JOB_KEY = "pvdb_analyze_active_job_v1";
   var ACTIVE_JOB_TTL_MS = 24 * 60 * 60 * 1000;
+  var DRAFT_KEY = "pvdb_analyze_draft_v1";
+  var DRAFT_SAVE_MS = 350;
+  var TABLE_FILTER_MIN_ROWS = 8;
+  var tableSeq = 0;
   var FALLBACK_FASTA_SEQ = "ATGGCTTACGGCATCGATCGTAGCTAGCTAGCATCGATCGATCGTAGCTAGCTAGC";
   var FALLBACK_FASTA = ">example\n" + FALLBACK_FASTA_SEQ.repeat(5).match(/.{1,70}/g).join("\n");
 
@@ -62,8 +66,15 @@
     resultErrors: 0,
     resultStatus: "",
     resultGeneration: 0,
-    exampleId: null
+    exampleId: null,
+    moreToolsOpen: false,
+    toolQuery: "",
+    resultPayload: null,
+    undoClear: null,
+    draftTimer: null,
+    draftDisabled: false
   };
+  var pendingHandoff = null;
 
   function $(sel) { return document.querySelector(sel); }
   function $$(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
@@ -212,6 +223,197 @@
 
   function clearActiveJob() {
     try { localStorage.removeItem(ACTIVE_JOB_KEY); } catch (_) {}
+  }
+
+  /* ------------------------------------------------------------ draft autosave */
+
+  function draftQueryAllowsRestore() {
+    try {
+      var q = new URLSearchParams(window.location.search);
+      if (q.get("jobID") || q.get("jobid") || q.get("example") ||
+          q.get("tool") || q.get("accession") || q.get("acc")) return false;
+    } catch (_) {}
+    return true;
+  }
+
+  function draftEligible() {
+    return !!(state.schema && !isResultMode() && !state.loading &&
+      !state.draftDisabled && draftQueryAllowsRestore());
+  }
+
+  function loadDraft() {
+    try {
+      var raw = sessionStorage.getItem(DRAFT_KEY);
+      if (!raw) return null;
+      var obj = JSON.parse(raw);
+      if (!obj || obj.v !== 1 || typeof obj.fasta !== "string") return null;
+      if (obj.fasta.length > MAX_BYTES * 2) return null;
+      if (!obj.valuesByTool || typeof obj.valuesByTool !== "object") obj.valuesByTool = {};
+      return obj;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function clearDraft() {
+    if (state.draftTimer) {
+      clearTimeout(state.draftTimer);
+      state.draftTimer = null;
+    }
+    try { sessionStorage.removeItem(DRAFT_KEY); } catch (_) {}
+  }
+
+  function saveDraftNow() {
+    state.draftTimer = null;
+    if (!draftEligible()) return false;
+    var ta = $("#fasta-input");
+    var fasta = ta ? ta.value : "";
+    var hasValues = Object.keys(state.valuesByTool || {}).some(function (id) {
+      var vals = state.valuesByTool[id];
+      return vals && typeof vals === "object" && Object.keys(vals).length > 0;
+    });
+    if (!fasta.trim() && !state.selectedId && !state.proteinInput && !hasValues) {
+      try { sessionStorage.removeItem(DRAFT_KEY); } catch (_) {}
+      return false;
+    }
+    var payload = {
+      v: 1,
+      savedAt: Date.now(),
+      fasta: fasta,
+      selectedId: state.selectedId || "",
+      valuesByTool: state.valuesByTool || {},
+      proteinInput: !!state.proteinInput,
+      toolQuery: state.toolQuery || "",
+      moreToolsOpen: !!state.moreToolsOpen
+    };
+    try {
+      var raw = JSON.stringify(payload);
+      if (raw.length > MAX_BYTES * 2 + 8192) return false;
+      sessionStorage.setItem(DRAFT_KEY, raw);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function scheduleDraftSave() {
+    if (!draftEligible()) return;
+    if (state.draftTimer) clearTimeout(state.draftTimer);
+    state.draftTimer = setTimeout(function () {
+      state.draftTimer = null;
+      saveDraftNow();
+    }, DRAFT_SAVE_MS);
+  }
+
+  function flushDraftSave() {
+    if (state.draftTimer) {
+      clearTimeout(state.draftTimer);
+      state.draftTimer = null;
+    }
+    saveDraftNow();
+  }
+
+  function showDraftNotice() {
+    var box = $("#draft-notice");
+    if (!box) return;
+    box.hidden = false;
+    try {
+      if (window.PVDB_i18n && typeof window.PVDB_i18n.localize === "function") {
+        window.PVDB_i18n.localize(box);
+      }
+    } catch (_) {}
+  }
+
+  function dismissDraftNotice() {
+    var box = $("#draft-notice");
+    if (box) box.hidden = true;
+  }
+
+  function restoreDraftIfAvailable() {
+    if (state.pendingDemo || !draftQueryAllowsRestore()) return false;
+    var ta = $("#fasta-input");
+    if (state.touched || (ta && ta.value)) return false;
+    var draft = loadDraft();
+    if (!draft) return false;
+    var restored = false;
+    if (typeof draft.fasta === "string" && draft.fasta) {
+      if (ta) ta.value = draft.fasta;
+      state.touched = true;
+      restored = true;
+    }
+    var knownIds = {};
+    state.tools.forEach(function (tool) { knownIds[tool.id] = true; });
+    if (typeof draft.selectedId === "string" && knownIds[draft.selectedId]) {
+      state.selectedId = draft.selectedId;
+      restored = true;
+    }
+    if (draft.valuesByTool && typeof draft.valuesByTool === "object") {
+      state.tools.forEach(function (tool) {
+        var source = draft.valuesByTool[tool.id];
+        if (!source || typeof source !== "object" || Array.isArray(source)) return;
+        var clean = null;
+        (tool.params || []).forEach(function (p) {
+          if (!Object.prototype.hasOwnProperty.call(source, p.key)) return;
+          var v = source[p.key];
+          if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") return;
+          if (!clean) clean = {};
+          clean[p.key] = v;
+        });
+        if (clean) {
+          state.valuesByTool[tool.id] = clean;
+          restored = true;
+        }
+      });
+    }
+    if (typeof draft.proteinInput === "boolean") {
+      state.proteinInput = draft.proteinInput;
+      if (draft.proteinInput) restored = true;
+    }
+    if (typeof draft.toolQuery === "string" && draft.toolQuery.trim()) {
+      state.toolQuery = draft.toolQuery.slice(0, 120);
+      restored = true;
+    }
+    if (draft.moreToolsOpen === true) state.moreToolsOpen = true;
+    if (restored) showDraftNotice();
+    return restored;
+  }
+
+  function discardDraft() {
+    clearDraft();
+    hideUndoClear();
+    state.touched = false;
+    state.selectedId = null;
+    state.valuesByTool = {};
+    state.proteinInput = false;
+    state.moreToolsOpen = false;
+    state.toolQuery = "";
+    state.draftDisabled = false;
+    var ta = $("#fasta-input");
+    var file = $("#fasta-file");
+    var info = $("#file-info");
+    var acc = $("#platform-accession");
+    var protein = $("#protein-toggle");
+    if (ta) ta.value = "";
+    if (file) file.value = "";
+    if (info) info.textContent = "";
+    if (acc) acc.value = "";
+    if (protein) protein.checked = false;
+    clearSubmitMessages();
+    dismissDraftNotice();
+    if (state.schema) {
+      renderToolList();
+      renderToolDescription(null);
+      renderParams(null);
+      updateProteinToggle(null);
+      validateAndUpdate();
+    } else {
+      updateClearControl();
+      updateGuideNext();
+    }
+    if (ta) {
+      try { ta.focus({ preventScroll: true }); } catch (_) { ta.focus(); }
+    }
+    scrollToEl($("#step-1"));
   }
 
   function jobIsFresh(job) {
@@ -480,43 +682,63 @@
     return out;
   }
 
+  function validateParamValue(p, v) {
+    if (!p) return "";
+    var paramName = pickText(p.label || p.key, p.label_zh || "");
+    if (p.type === "number" || p.type === "range") {
+      var n = Number(v);
+      if (v === "" || v === null || v === undefined || !Number.isFinite(n)) {
+        return t(
+          "Parameter \"" + paramName + "\" must be a number.",
+          "参数“" + paramName + "”必须是数字。"
+        );
+      }
+      if (p.min !== null && p.min !== undefined && n < Number(p.min)) {
+        return t(
+          "Parameter \"" + paramName + "\" must be at least " + p.min + ".",
+          "参数“" + paramName + "”不能小于 " + p.min + "。"
+        );
+      }
+      if (p.max !== null && p.max !== undefined && n > Number(p.max)) {
+        return t(
+          "Parameter \"" + paramName + "\" must be at most " + p.max + ".",
+          "参数“" + paramName + "”不能大于 " + p.max + "。"
+        );
+      }
+    }
+    if (p.type === "select" && Array.isArray(p.options) && p.options.length) {
+      var ok = p.options.some(function (o) { return String(o.value) === String(v); });
+      if (!ok) {
+        return t(
+          "Parameter \"" + paramName + "\" has an unknown option: " + String(v) + ".",
+          "参数“" + paramName + "”包含未知选项：" + String(v) + "。"
+        );
+      }
+    }
+    return "";
+  }
+
   function validateParamValues(tool) {
     var params = tool.params || [];
     for (var i = 0; i < params.length; i++) {
       var p = params[i];
-      var v = getParamValue(tool, p.key);
-      if (p.type === "number" || p.type === "range") {
-        var n = Number(v);
-        if (v === "" || v === null || v === undefined || !Number.isFinite(n)) {
-          return t(
-            "Parameter \"" + p.label + "\" must be a number.",
-            "参数“" + p.label + "”必须是数字。"
-          );
-        }
-        if (p.min !== null && p.min !== undefined && n < Number(p.min)) {
-          return t(
-            "Parameter \"" + p.label + "\" must be at least " + p.min + ".",
-            "参数“" + p.label + "”不能小于 " + p.min + "。"
-          );
-        }
-        if (p.max !== null && p.max !== undefined && n > Number(p.max)) {
-          return t(
-            "Parameter \"" + p.label + "\" must be at most " + p.max + ".",
-            "参数“" + p.label + "”不能大于 " + p.max + "。"
-          );
-        }
-      }
-      if (p.type === "select" && Array.isArray(p.options) && p.options.length) {
-        var ok = p.options.some(function (o) { return String(o.value) === String(v); });
-        if (!ok) {
-          return t(
-            "Parameter \"" + p.label + "\" has an unknown option: " + String(v) + ".",
-            "参数“" + p.label + "”包含未知选项：" + String(v) + "。"
-          );
-        }
-      }
+      var message = validateParamValue(p, getParamValue(tool, p.key));
+      if (message) return message;
     }
     return "";
+  }
+
+  function focusFirstInvalidParam() {
+    var field = document.querySelector(".wb-param.wb-param-is-invalid");
+    if (!field) return false;
+    var details = field.closest ? field.closest("details") : null;
+    if (details) details.open = true;
+    scrollToEl(field);
+    var control = field.querySelector("input:not([type=hidden]), select, textarea");
+    if (control) {
+      try { control.focus({ preventScroll: true }); } catch (_) { control.focus(); }
+    }
+    return true;
   }
 
   function maxRecordsFor(tool) {
@@ -529,17 +751,14 @@
 
   function runValidation() {
     var tool = currentTool();
-    if (!tool) {
-      state.validation = { ok: false, empty: true, error: "", records: [], totalNt: 0, warnings: [] };
-      return state.validation;
-    }
     var textarea = $("#fasta-input");
     var raw = textarea ? textarea.value : "";
-    var protein = state.proteinInput && Array.isArray(tool.inputs) && tool.inputs.indexOf("protein") !== -1;
+    var protein = !!(tool && state.proteinInput && Array.isArray(tool.inputs) &&
+      tool.inputs.indexOf("protein") !== -1);
     var result = parseFasta(raw, {
       protein: protein,
       maxRecords: maxRecordsFor(tool),
-      minLen: Number(getParamValue(tool, "min_len")) || 0
+      minLen: tool ? (Number(getParamValue(tool, "min_len")) || 0) : 0
     });
     state.validation = result;
     return result;
@@ -547,65 +766,227 @@
 
   /* ------------------------------------------------------------ wizard rendering */
 
+  function toolSearchText(tool) {
+    if (!tool) return "";
+    return [
+      tool.id, tool.name, tool.name_zh, tool.tagline, tool.tagline_zh,
+      tool.category, tool.category_zh
+    ].filter(Boolean).join(" ").toLowerCase();
+  }
+
+  function applyToolSearch() {
+    var root = $("#wb-more-tools");
+    if (!root) return;
+    var raw = String(state.toolQuery || "").trim().toLowerCase();
+    var tokens = raw ? raw.split(/\s+/).filter(Boolean) : [];
+    var cards = Array.prototype.slice.call(root.querySelectorAll(".wb-tool-card"));
+    var visible = 0;
+    cards.forEach(function (card) {
+      var hay = card.dataset.search || "";
+      var match = tokens.every(function (token) { return hay.indexOf(token) !== -1; });
+      card.hidden = !match;
+      if (match) visible += 1;
+    });
+    Array.prototype.forEach.call(root.querySelectorAll(".wb-tool-group"), function (group) {
+      var any = Array.prototype.slice.call(group.querySelectorAll(".wb-tool-card")).some(function (card) {
+        return !card.hidden;
+      });
+      group.hidden = !any;
+    });
+    var count = $("#tool-search-count");
+    if (count) {
+      count.textContent = raw
+        ? t(visible + " / " + cards.length + " tools", visible + " / " + cards.length + " 个工具")
+        : "";
+    }
+    var clearBtn = $("#tool-search-clear");
+    if (clearBtn) clearBtn.hidden = !raw;
+    var empty = $("#tool-search-empty");
+    if (empty) empty.hidden = visible !== 0;
+    var body = root.querySelector(".wb-more-tools-body");
+    if (body) body.classList.toggle("wb-tool-search-active", !!raw);
+  }
+
+  function buildToolCard(tool) {
+    var kind = tool.kind || "server";
+    var radioId = "tool-radio-" + tool.id;
+    var selected = tool.id === state.selectedId;
+    var card = h("div", {
+      class: "wb-tool-card" + (selected ? " wb-is-selected" : ""),
+      dataset: { toolId: tool.id, search: toolSearchText(tool) }
+    });
+    var label = h("label", { class: "wb-tool-card-label", for: radioId });
+    var radio = h("input", {
+      type: "radio", name: "tool", id: radioId, value: tool.id,
+      checked: selected
+    });
+    radio.addEventListener("change", function () { selectTool(tool.id); });
+    label.appendChild(radio);
+    var main = h("span", { class: "wb-tool-card-main" });
+    var nameEl = h("span", { class: "wb-tool-card-name", text: toolDisplayName(tool) });
+    if (tool.id === "end_to_end") {
+      nameEl.appendChild(h("span", { class: "wb-rec-badge", text: t("Recommended first run", "新手推荐") }));
+    }
+    main.appendChild(nameEl);
+    main.appendChild(h("span", { class: "wb-tool-card-tag", text: pickText(tool.tagline || "", tool.tagline_zh || "") }));
+    label.appendChild(main);
+    card.appendChild(label);
+    var foot = h("div", { class: "wb-tool-card-foot" });
+    var kMeta = KIND_LABELS[kind] || [kind, kind];
+    foot.appendChild(h("span", { class: "wb-kind-badge wb-kind-" + kind, text: pickText(kMeta[0], kMeta[1]) }));
+    var links = h("span", { class: "wb-tool-card-links" });
+    if (tool.help_url) {
+      links.appendChild(h("a", {
+        href: tool.help_url, target: "_blank", rel: "noopener",
+        text: t("Help", "说明")
+      }));
+    }
+    if (tool.launch_url) {
+      links.appendChild(h("a", {
+        href: tool.launch_url, target: "_blank", rel: "noopener",
+        text: t("Open page", "打开页面")
+      }));
+    }
+    foot.appendChild(links);
+    card.appendChild(foot);
+    card.addEventListener("click", function (e) {
+      var target = e.target;
+      if (target && target.closest) {
+        if (target.closest("a") || target.closest("label")) return;
+      }
+      if (tool.id !== state.selectedId) selectTool(tool.id);
+    });
+    return card;
+  }
+
+  function appendToolGroup(wrap, kind, list) {
+    var labels = KIND_LABELS[kind] || [kind, kind];
+    var group = h("div", { class: "wb-tool-group" });
+    group.appendChild(h("p", { class: "wb-tool-group-title", text: pickText(labels[0], labels[1]) + " (" + list.length + ")" }));
+    var grid = h("div", { class: "wb-tool-grid" });
+    list.slice().sort(function (a, b) {
+      return (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.id).localeCompare(String(b.id));
+    }).forEach(function (tool) {
+      grid.appendChild(buildToolCard(tool));
+    });
+    group.appendChild(grid);
+    wrap.appendChild(group);
+  }
+
   function renderToolList() {
     var wrap = $("#tool-list");
+    if (!wrap) return;
     clear(wrap);
-    var tools = state.tools || [];
-    var groups = {};
-    tools.forEach(function (tool) {
-      var kind = tool.kind || "server";
-      if (!groups[kind]) groups[kind] = [];
-      groups[kind].push(tool);
-    });
-    var order = KIND_ORDER.concat(Object.keys(groups).filter(function (k) { return KIND_ORDER.indexOf(k) === -1; }));
-    order.forEach(function (kind) {
-      var list = groups[kind];
-      if (!list || !list.length) return;
-      var labels = KIND_LABELS[kind] || [kind, kind];
-      var group = h("div", { class: "wb-tool-group" });
-      group.appendChild(h("p", { class: "wb-tool-group-title", text: pickText(labels[0], labels[1]) + " (" + list.length + ")" }));
-      var grid = h("div", { class: "wb-tool-grid" });
-      list.slice().sort(function (a, b) {
-        return (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.id).localeCompare(String(b.id));
-      }).forEach(function (tool) {
-        var radioId = "tool-radio-" + tool.id;
-        var selected = tool.id === state.selectedId;
-        var card = h("div", { class: "wb-tool-card" + (selected ? " wb-is-selected" : ""), dataset: { toolId: tool.id } });
-        var label = h("label", { class: "wb-tool-card-label", for: radioId });
-        var radio = h("input", {
-          type: "radio", name: "tool", id: radioId, value: tool.id,
-          checked: selected
-        });
-        radio.addEventListener("change", function () { selectTool(tool.id); });
-        label.appendChild(radio);
-        var main = h("span", { class: "wb-tool-card-main" });
-        main.appendChild(h("span", { class: "wb-tool-card-name", text: toolDisplayName(tool) }));
-        main.appendChild(h("span", { class: "wb-tool-card-tag", text: pickText(tool.tagline || "", tool.tagline_zh || "") }));
-        label.appendChild(main);
-        card.appendChild(label);
-        var foot = h("div", { class: "wb-tool-card-foot" });
-        var kMeta = KIND_LABELS[kind] || [kind, kind];
-        foot.appendChild(h("span", { class: "wb-kind-badge wb-kind-" + kind, text: pickText(kMeta[0], kMeta[1]) }));
-        var links = h("span", { class: "wb-tool-card-links" });
-        if (tool.help_url) {
-          links.appendChild(h("a", {
-            href: tool.help_url, target: "_blank", rel: "noopener",
-            text: t("Help", "说明")
-          }));
-        }
-        if (tool.launch_url) {
-          links.appendChild(h("a", {
-            href: tool.launch_url, target: "_blank", rel: "noopener",
-            text: t("Open page", "打开页面")
-          }));
-        }
-        foot.appendChild(links);
-        card.appendChild(foot);
-        grid.appendChild(card);
+    var tools = (state.tools || []).slice();
+    var recommended = tools.filter(function (tool) { return tool.id === "end_to_end"; });
+    if (!recommended.length && tools.length) recommended = [tools[0]];
+    var recIds = {};
+    recommended.forEach(function (tool) { recIds[tool.id] = true; });
+    var others = tools.filter(function (tool) { return !recIds[tool.id]; });
+
+    if (recommended.length) {
+      var rec = h("div", { class: "wb-tool-recommend" });
+      rec.appendChild(h("p", {
+        class: "wb-tool-group-title",
+        text: t("Recommended first run", "推荐先试")
+      }));
+      var recGrid = h("div", { class: "wb-tool-grid wb-tool-grid-recommended" });
+      recommended.slice().sort(function (a, b) {
+        return (Number(a.order) || 0) - (Number(b.order) || 0);
+      }).forEach(function (tool) { recGrid.appendChild(buildToolCard(tool)); });
+      rec.appendChild(recGrid);
+      wrap.appendChild(rec);
+    }
+
+    if (others.length) {
+      var selectedInOthers = !!(state.selectedId && others.some(function (tool) { return tool.id === state.selectedId; }));
+      var isOpen = !!state.moreToolsOpen || selectedInOthers;
+      state.moreToolsOpen = isOpen;
+      var details = h("details", { class: "wb-more-tools", id: "wb-more-tools" });
+      details.open = isOpen;
+      var summary = h("summary", { class: "wb-more-tools-summary" });
+      summary.appendChild(h("span", { text: t("More tools", "更多工具") }));
+      summary.appendChild(h("span", {
+        class: "wb-more-tools-hint",
+        text: t("Server jobs and browser-local tools", "服务器任务与浏览器本地工具") + " (" + others.length + ")"
+      }));
+      details.appendChild(summary);
+      details.addEventListener("toggle", function () {
+        state.moreToolsOpen = !!details.open;
+        scheduleDraftSave();
       });
-      group.appendChild(grid);
-      wrap.appendChild(group);
-    });
+      var body = h("div", { class: "wb-more-tools-body wb-tool-groups" });
+      var search = h("div", { class: "wb-tool-search" });
+      var searchInput = h("input", {
+        type: "search",
+        id: "tool-search",
+        class: "wb-tool-search-input",
+        placeholder: t("Search tools by name or task…", "搜索工具名称或任务…"),
+        "aria-label": t("Search more tools", "搜索更多工具"),
+        autocomplete: "off",
+        spellcheck: "false"
+      });
+      searchInput.value = state.toolQuery || "";
+      var searchClear = h("button", {
+        type: "button",
+        id: "tool-search-clear",
+        class: "wb-tool-search-clear",
+        "aria-label": t("Clear search", "清除搜索"),
+        title: t("Clear search", "清除搜索"),
+        text: "×"
+      });
+      var searchCount = h("span", {
+        class: "wb-tool-search-count",
+        id: "tool-search-count",
+        role: "status",
+        "aria-live": "polite"
+      });
+      searchInput.addEventListener("input", function () {
+        state.toolQuery = searchInput.value || "";
+        details.open = true;
+        state.moreToolsOpen = true;
+        applyToolSearch();
+        scheduleDraftSave();
+      });
+      searchClear.addEventListener("click", function () {
+        state.toolQuery = "";
+        searchInput.value = "";
+        details.open = true;
+        state.moreToolsOpen = true;
+        applyToolSearch();
+        scheduleDraftSave();
+        try { searchInput.focus(); } catch (_) {}
+      });
+      search.appendChild(searchInput);
+      search.appendChild(searchClear);
+      search.appendChild(searchCount);
+      body.appendChild(search);
+      body.appendChild(h("p", {
+        class: "wb-tool-search-empty",
+        id: "tool-search-empty",
+        role: "status",
+        hidden: true,
+        text: t(
+          "No matching tools. Try a name such as TaxaBLAST, or clear the search.",
+          "没有匹配的工具。可尝试 TaxaBLAST 等名称，或清除搜索。"
+        )
+      }));
+      var groups = {};
+      others.forEach(function (tool) {
+        var kind = tool.kind || "server";
+        if (!groups[kind]) groups[kind] = [];
+        groups[kind].push(tool);
+      });
+      var order = KIND_ORDER.concat(Object.keys(groups).filter(function (k) { return KIND_ORDER.indexOf(k) === -1; }));
+      order.forEach(function (kind) {
+        var list = groups[kind];
+        if (!list || !list.length) return;
+        appendToolGroup(body, kind, list);
+      });
+      details.appendChild(body);
+      wrap.appendChild(details);
+    }
+    applyToolSearch();
   }
 
   function renderToolDescription(tool) {
@@ -615,10 +996,75 @@
       desc.appendChild(h("p", {
         class: "wb-muted",
         text: t(
-          "Select one program above, or pick a step from the chain guide. Only the selected program runs when you press Submit.",
-          "请在上方选择一个程序，或从上方分析链中选取一步。点击提交时只会运行所选程序。"
+          "Pick the recommended workflow above, or open More tools to choose a server job or a browser-local tool. Only the selected program runs when you press Submit.",
+          "请在上方选择推荐工作流，或展开“更多工具”选择服务器任务或浏览器本地工具。点击提交时只会运行所选程序。"
         )
       }));
+      var chooser = h("div", { class: "wb-chooser" });
+      chooser.appendChild(h("p", {
+        class: "wb-chooser-title",
+        text: t("Not sure which to pick? Match the program to what you have:", "不知道选哪个？按手里的材料来选：")
+      }));
+      var picks = [
+        {
+          id: "end_to_end",
+          labelEn: "End-to-End Workflow (recommended first run)",
+          labelZh: "全流程工作流（新手推荐）",
+          en: "one complete or nearly complete virus sequence → a one-pass summary",
+          zh: "一条完整或近完整的病毒序列 → 一次性汇总"
+        },
+        {
+          id: "identify",
+          labelEn: "Virus-Identify",
+          labelZh: "病毒鉴定（Virus-Identify）",
+          en: "assembled contigs → which virus is it?",
+          zh: "组装好的 contigs → 是什么病毒？"
+        },
+        {
+          id: "consensus",
+          labelEn: "Consensus Genome",
+          labelZh: "共识基因组（Consensus Genome）",
+          en: "reads or contigs plus a reference → build a consensus genome",
+          zh: "reads 或 contigs 加参考序列 → 拼出共识基因组"
+        },
+        {
+          id: "evolution",
+          labelEn: "Virus-Evolution",
+          labelZh: "病毒进化（Virus-Evolution）",
+          en: "a set of strains or a CDS alignment → alignment, tree and dating",
+          zh: "一批毒株序列或 CDS 比对 → 比对、建树与定年"
+        }
+      ];
+      var pickList = h("ul", { class: "wb-chooser-list" });
+      picks.forEach(function (pick) {
+        var exists = (state.tools || []).some(function (x) { return x.id === pick.id; });
+        if (!exists) return;
+        var li = h("li");
+        var pickBtn = h("button", {
+          type: "button",
+          class: "wb-chooser-pick",
+          text: pickText(pick.labelEn, pick.labelZh)
+        });
+        pickBtn.addEventListener("click", function () {
+          selectTool(pick.id);
+          var detail = $("#tool-description");
+          if (detail && typeof detail.scrollIntoView === "function") {
+            try { detail.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (_) {}
+          }
+        });
+        li.appendChild(pickBtn);
+        li.appendChild(document.createTextNode(" — " + pickText(pick.en, pick.zh)));
+        pickList.appendChild(li);
+      });
+      chooser.appendChild(pickList);
+      chooser.appendChild(h("p", {
+        class: "wb-hint",
+        text: t(
+          "Only one program runs per submission, and you can change it at any time.",
+          "每次提交只运行一个程序，随时可以更换。"
+        )
+      }));
+      desc.appendChild(chooser);
       return;
     }
     var kind = tool.kind || "server";
@@ -672,10 +1118,62 @@
     return parts.join(" · ");
   }
 
+  function normalizedParamValue(p, value) {
+    if (p.type === "number" || p.type === "range") {
+      if (value === "" || value === null || value === undefined) return "";
+      var num = Number(value);
+      return Number.isFinite(num) ? num : String(value);
+    }
+    if (p.type === "checkbox") return !!value;
+    return value === null || value === undefined ? "" : String(value);
+  }
+
+  function paramIsDefault(p, value) {
+    return normalizedParamValue(p, value) === normalizedParamValue(p, p.default);
+  }
+
+  function countCustomParams(tool) {
+    if (!tool) return 0;
+    return (tool.params || []).filter(function (p) {
+      return !paramIsDefault(p, getParamValue(tool, p.key));
+    }).length;
+  }
+
+  function updateResetControl(tool) {
+    var btn = $("#reset-defaults");
+    if (!btn) return;
+    var changed = countCustomParams(tool);
+    var params = (tool && tool.params) || [];
+    var basic = params.filter(function (p) { return !p.advanced; }).length;
+    var advanced = params.length - basic;
+    btn.disabled = !tool || changed === 0;
+    btn.dataset.changedParams = String(changed);
+    btn.title = !tool
+      ? t("Select a program first", "请先选择程序")
+      : (changed
+        ? t(
+          changed + " parameter(s) changed — reset to defaults",
+          "已修改 " + changed + " 个参数——点击恢复默认"
+        )
+        : t("Using recommended defaults", "当前使用推荐默认值"));
+    var status = $("#params-status");
+    if (status) {
+      status.textContent = params.length
+        ? t(
+          basic + " basic · " + advanced + " advanced" + (changed ? " · " + changed + " modified" : ""),
+          basic + " 项基础 · " + advanced + " 项高级" + (changed ? " · " + changed + " 项已修改" : "")
+        )
+        : "";
+      status.dataset.changedParams = String(changed);
+    }
+  }
+
   function buildParamField(tool, p, disabled) {
     var inputId = "param-" + p.key;
     var helpId = "help-" + p.key;
     var metaId = "meta-" + p.key;
+    var errorId = "param-error-" + p.key;
+    var describedBy = metaId + " " + helpId + " " + errorId;
     var field = h("div", { class: "wb-param" + (disabled ? " wb-param-is-disabled" : ""), dataset: { paramKey: p.key } });
     var head = h("div", { class: "wb-param-head" });
     var labelWrap = h("div", { class: "wb-param-label-wrap" });
@@ -707,13 +1205,22 @@
         setParamValue(tool, p.key, inputEl.value);
       }
       if (rangeOut) rangeOut.textContent = String(inputEl.value) + (p.unit === "%" ? "%" : "");
+      syncRecommended();
+      syncParamValidity();
       if (state.selectedId === tool.id) {
-        updateSubmitSummary(tool);
+        var submitErr = $("#submit-error");
+        if (submitErr && !submitErr.hidden) clearSubmitMessages();
         if (p.key === "max_sequences" || p.key === "min_len") {
           runValidation();
           renderStats(state.validation);
           renderInputStatus(state.validation);
+          updateClearControl();
         }
+        updateResetControl(tool);
+        updateSubmitSummary(tool);
+        updateSubmitButton();
+        updateGuideNext();
+        scheduleDraftSave();
       }
     }
 
@@ -723,7 +1230,7 @@
         min: p.min !== null && p.min !== undefined ? p.min : null,
         max: p.max !== null && p.max !== undefined ? p.max : null,
         step: p.step !== null && p.step !== undefined ? p.step : "any",
-        "aria-describedby": metaId + " " + helpId,
+        "aria-describedby": describedBy,
         disabled: !!disabled
       });
       inputEl.addEventListener("input", onChange);
@@ -734,7 +1241,7 @@
       inputEl = h("input", {
         type: "range", id: inputId, name: p.key, value: value,
         min: p.min, max: p.max, step: p.step !== null && p.step !== undefined ? p.step : 1,
-        "aria-describedby": metaId + " " + helpId,
+        "aria-describedby": describedBy,
         disabled: !!disabled
       });
       rangeOut = h("output", {
@@ -748,7 +1255,7 @@
       if (p.unit) control.appendChild(h("span", { class: "wb-param-unit", text: p.unit }));
     } else if (p.type === "select") {
       inputEl = h("select", {
-        id: inputId, name: p.key, "aria-describedby": metaId + " " + helpId,
+        id: inputId, name: p.key, "aria-describedby": describedBy,
         disabled: !!disabled
       });
       (p.options || []).forEach(function (o) {
@@ -761,7 +1268,7 @@
     } else if (p.type === "checkbox") {
       inputEl = h("input", {
         type: "checkbox", id: inputId, name: p.key,
-        checked: !!value, "aria-describedby": metaId + " " + helpId,
+        checked: !!value, "aria-describedby": describedBy,
         disabled: !!disabled
       });
       inputEl.addEventListener("change", onChange);
@@ -770,7 +1277,7 @@
     } else {
       inputEl = h("input", {
         type: "text", id: inputId, name: p.key, value: value === null || value === undefined ? "" : value,
-        "aria-describedby": metaId + " " + helpId,
+        "aria-describedby": describedBy,
         disabled: !!disabled,
         placeholder: p.key === "title" ? t("Optional title", "可选标题") : ""
       });
@@ -779,7 +1286,59 @@
       control.appendChild(inputEl);
     }
     field.appendChild(control);
-    field.appendChild(h("div", { class: "wb-param-meta", id: metaId, text: metaText(p) }));
+    var meta = h("div", { class: "wb-param-meta", id: metaId });
+    meta.appendChild(h("span", { class: "wb-param-meta-text", text: metaText(p) }));
+    var recommendedBadge = h("span", { class: "wb-param-badge" });
+    var resetOneBtn = h("button", {
+      type: "button",
+      class: "wb-param-reset",
+      text: t("Restore recommended", "恢复推荐"),
+      "aria-label": t("Restore recommended value for ", "恢复推荐值：") + paramLabel,
+      title: t("Restore recommended value", "恢复推荐值")
+    });
+    resetOneBtn.addEventListener("click", function () {
+      if (disabled) return;
+      if (p.type === "checkbox") inputEl.checked = !!p.default;
+      else inputEl.value = p.default === null || p.default === undefined ? "" : p.default;
+      onChange();
+      try { inputEl.focus(); } catch (_) {}
+    });
+    meta.appendChild(recommendedBadge);
+    meta.appendChild(resetOneBtn);
+    field.appendChild(meta);
+    var errorEl = h("p", {
+      class: "wb-param-error",
+      id: errorId,
+      role: "alert",
+      hidden: true
+    });
+    field.appendChild(errorEl);
+
+    function syncRecommended() {
+      var isDefault = paramIsDefault(p, getParamValue(tool, p.key));
+      recommendedBadge.textContent = isDefault ? t("Recommended", "推荐") : t("Custom", "已修改");
+      recommendedBadge.classList.toggle("wb-param-badge-custom", !isDefault);
+      resetOneBtn.hidden = isDefault || !!disabled;
+      field.classList.toggle("wb-param-is-custom", !isDefault);
+      field.dataset.paramState = isDefault ? "recommended" : "custom";
+    }
+    function syncParamValidity() {
+      var message = disabled ? "" : validateParamValue(p, getParamValue(tool, p.key));
+      errorEl.textContent = message;
+      errorEl.hidden = !message;
+      field.classList.toggle("wb-param-is-invalid", !!message);
+      if (inputEl) {
+        if (message) {
+          inputEl.setAttribute("aria-invalid", "true");
+          inputEl.setAttribute("aria-errormessage", errorId);
+        } else {
+          inputEl.removeAttribute("aria-invalid");
+          inputEl.removeAttribute("aria-errormessage");
+        }
+      }
+    }
+    syncRecommended();
+    syncParamValidity();
 
     var helpBox = h("div", { class: "wb-param-help", id: helpId, hidden: true });
     helpBox.appendChild(h("span", { text: pickText(p.help || "", p.help_zh || "") }));
@@ -797,6 +1356,7 @@
     clear(container);
     var note = $("#launch-note");
     clear(note);
+    updateResetControl(tool);
     if (!tool) {
       container.appendChild(h("div", {
         class: "wb-param",
@@ -813,8 +1373,8 @@
       note.hidden = false;
       note.appendChild(h("strong", { text: t("This tool opens its own page; parameters are set there.", "此工具会打开自身页面；参数在该页面设置。") }));
       note.appendChild(document.createTextNode(" " + (submit.note || t(
-        "No unified programmatic job endpoint is confirmed; FASTA is copied to the clipboard (best-effort) and the tool page opens in a new tab.",
-        "未确认统一的程序化任务端点；将尽力把 FASTA 复制到剪贴板，并在新标签页打开工具页。"
+        "No unified programmatic job endpoint is confirmed; FASTA is handed off locally (with best-effort clipboard copy) and the tool page opens in a new tab.",
+        "未确认统一的程序化任务端点；将通过本地交接（并尽力复制到剪贴板）传递 FASTA，并在新标签页打开工具页。"
       ))));
       if ((tool.params || []).length) {
         note.appendChild(document.createTextNode(" " + t(
@@ -837,13 +1397,42 @@
     var normal = params.filter(function (p) { return !p.advanced; });
     var advanced = params.filter(function (p) { return !!p.advanced; });
     if (normal.length) {
+      var basicGroup = h("section", { class: "wb-param-group wb-param-group-basic", dataset: { paramGroup: "basic" } });
+      var basicHead = h("div", { class: "wb-param-group-head" });
+      var basicTitle = h("div", { class: "wb-param-group-title-wrap" });
+      basicTitle.appendChild(h("h3", {
+        class: "wb-param-group-title",
+        text: t("Basic parameters", "基础参数") + " (" + normal.length + ")"
+      }));
+      basicTitle.appendChild(h("p", {
+        class: "wb-param-group-hint",
+        text: t(
+          "Start here — the recommended defaults suit most queries.",
+          "从这里开始——推荐默认值适用于大多数查询。"
+        )
+      }));
+      basicHead.appendChild(basicTitle);
+      basicHead.appendChild(h("span", {
+        class: "wb-param-group-badge",
+        text: t("Recommended defaults", "推荐默认值")
+      }));
+      basicGroup.appendChild(basicHead);
       var grid = h("div", { class: "wb-params" });
       normal.forEach(function (p) { grid.appendChild(buildParamField(tool, p, disabled)); });
-      container.appendChild(grid);
+      basicGroup.appendChild(grid);
+      container.appendChild(basicGroup);
     }
     if (advanced.length) {
       var details = h("details", { class: "wb-advanced" });
-      details.appendChild(h("summary", { text: t("Advanced parameters", "高级参数") + " (" + advanced.length + ")" }));
+      var advancedSummary = h("summary", { class: "wb-param-advanced-summary" });
+      advancedSummary.appendChild(h("span", {
+        text: t("Advanced parameters", "高级参数") + " (" + advanced.length + ")"
+      }));
+      advancedSummary.appendChild(h("span", {
+        class: "wb-param-advanced-hint",
+        text: t("Optional — keep defaults unless needed", "可选——无特殊需要请保留默认值")
+      }));
+      details.appendChild(advancedSummary);
       details.appendChild(h("p", {
         class: "wb-advanced-caution",
         text: t(
@@ -863,10 +1452,12 @@
     if (!wrap) return;
     var accepts = !!(tool && Array.isArray(tool.inputs) && tool.inputs.indexOf("protein") !== -1);
     wrap.hidden = !accepts;
+    var cb = $("#protein-toggle");
     if (!accepts) {
       state.proteinInput = false;
-      var cb = $("#protein-toggle");
       if (cb) cb.checked = false;
+    } else if (cb) {
+      cb.checked = !!state.proteinInput;
     }
   }
 
@@ -897,7 +1488,17 @@
     if (!box) return;
     result = result || state.validation;
     box.classList.remove("wb-is-error", "wb-is-warn", "wb-is-ok");
-    if (!result) { box.textContent = ""; return; }
+    var ta = $("#fasta-input");
+    if (!result) {
+      box.textContent = "";
+      if (ta) ta.removeAttribute("aria-invalid");
+      return;
+    }
+    var invalid = (result.empty && !!state.touched) || (!result.empty && !result.ok);
+    if (ta) {
+      if (invalid) ta.setAttribute("aria-invalid", "true");
+      else ta.removeAttribute("aria-invalid");
+    }
     if (result.empty) {
       if (state.touched) {
         box.textContent = result.error || t("Paste or upload a FASTA sequence first.", "请先粘贴或上传 FASTA 序列。");
@@ -928,27 +1529,89 @@
     var box = $("#submit-summary");
     if (!box) return;
     clear(box);
-    if (!tool) return;
+    box.classList.remove("wb-confirm-is-ready", "wb-confirm-is-warn", "wb-confirm-is-error");
+    if (!tool) {
+      box.classList.add("wb-confirm-is-warn");
+      var emptyHead = h("div", { class: "wb-confirm-head" });
+      var emptyTitle = h("div");
+      emptyTitle.appendChild(h("div", { class: "wb-confirm-eyebrow", text: t("FINAL CHECK", "提交前确认") }));
+      emptyTitle.appendChild(h("strong", {
+        class: "wb-confirm-title",
+        text: t("Complete steps 1–2 first", "请先完成前两步")
+      }));
+      emptyHead.appendChild(emptyTitle);
+      emptyHead.appendChild(h("span", {
+        class: "wb-confirm-status",
+        text: t("Waiting", "等待选择")
+      }));
+      box.appendChild(emptyHead);
+      box.appendChild(h("div", {
+        class: "wb-summary-note",
+        text: t(
+          "Add FASTA input in Step 1 and select a program in Step 2 to preview the run.",
+          "请在步骤 1 输入 FASTA，并在步骤 2 选择程序后查看运行确认信息。"
+        )
+      }));
+      return;
+    }
     var result = state.validation || { records: [] };
     var records = (result.records || []).length;
     var total = (result.records || []).reduce(function (a, r) { return a + (r && r.seq ? r.seq.length : 0); }, 0);
     var submit = tool.submit || {};
+    var isLaunch = submit.mode === "launch";
     var modeLabel = submit.mode === "launch"
       ? t("Browser-local / launch page", "浏览器本地 / 启动页面")
       : (tool.kind === "workflow" ? t("Server workflow job", "服务器工作流任务") : t("Server job", "服务器任务"));
     var name = isZh() && tool.name_zh ? tool.name_zh : (tool.name || tool.id);
+    var isEmpty = !!(state.validation && state.validation.empty);
+    var isValid = !!(state.validation && state.validation.ok);
+    var paramError = isLaunch ? "" : validateParamValues(tool);
+    var tone = isLaunch
+      ? (isEmpty ? "wb-confirm-is-warn" : "wb-confirm-is-ready")
+      : (isEmpty ? "wb-confirm-is-warn" : (isValid && !paramError ? "wb-confirm-is-ready" : "wb-confirm-is-error"));
+    box.classList.add(tone);
+    var statusText;
+    if (isLaunch) {
+      statusText = isEmpty ? t("Opens without FASTA", "将直接打开工具页") : t("Ready to open", "可打开工具");
+    } else if (isEmpty) {
+      statusText = t("Waiting for input", "等待输入");
+    } else if (paramError) {
+      statusText = t("Check parameters", "请检查参数");
+    } else if (isValid) {
+      statusText = t("Ready to submit", "可以提交");
+    } else {
+      statusText = t("Check input", "请检查输入");
+    }
+    var head = h("div", { class: "wb-confirm-head" });
+    var titleWrap = h("div");
+    titleWrap.appendChild(h("div", { class: "wb-confirm-eyebrow", text: t("FINAL CHECK", "提交前确认") }));
+    titleWrap.appendChild(h("strong", {
+      class: "wb-confirm-title",
+      text: isLaunch ? t("Ready to open the tool", "即将打开工具") : t("Ready to run", "即将运行")
+    }));
+    head.appendChild(titleWrap);
+    head.appendChild(h("span", { class: "wb-confirm-status", text: statusText }));
+    box.appendChild(head);
     var line = h("div", { class: "wb-summary-line" });
-    line.appendChild(h("span", {}, h("b", { text: t("Program: ", "程序：") }), name));
-    line.appendChild(h("span", {}, h("b", { text: t("Records: ", "记录数：") }), String(records)));
-    line.appendChild(h("span", {}, h("b", { text: t("Total length: ", "总长度：") }), total.toLocaleString() + " nt"));
-    line.appendChild(h("span", {}, h("b", { text: t("Mode: ", "模式：") }), modeLabel));
+    function addSummaryItem(label, value) {
+      var item = h("div", { class: "wb-summary-item" });
+      item.appendChild(h("span", { class: "wb-summary-label", text: label }));
+      item.appendChild(h("strong", { class: "wb-summary-value", text: value }));
+      line.appendChild(item);
+    }
+    addSummaryItem(t("Program", "程序"), name);
+    addSummaryItem(t("Sequences", "序列数"), String(records));
+    addSummaryItem(t("Total length", "总长度"), total.toLocaleString() + " nt");
+    addSummaryItem(t("Run mode", "运行方式"), modeLabel);
     box.appendChild(line);
     var noteText;
     if (submit.mode === "launch") {
       noteText = t(
-        "Opening copies your FASTA to the clipboard (best-effort) and opens the tool in a new tab; no server job is created.",
-        "打开时会尽力把 FASTA 复制到剪贴板，并在新标签页打开工具；不会创建服务器任务。"
+        "Opening hands off your FASTA to the tool page (local handoff plus best-effort clipboard) and opens it in a new tab; no server job is created.",
+        "打开时会通过本地交接（并尽力复制到剪贴板）把 FASTA 传给工具页并在新标签页打开；不会创建服务器任务。"
       );
+    } else if (!state.validation.empty && paramError) {
+      noteText = t("Fix the invalid parameter values in Step 3 before submitting.", "提交前请先修正第 3 步的参数错误。");
     } else if (!state.validation.empty && !state.validation.ok) {
       noteText = t("Fix the FASTA validation error above before submitting.", "提交前请先修正上面的 FASTA 校验错误。");
     } else if (!state.validation.empty && state.validation.ok) {
@@ -988,7 +1651,16 @@
     var tool = currentTool();
     var labels = submitButtonLabels(tool);
     label.textContent = state.loading ? t("Submitting…", "提交中…") : labels.label;
-    if (hint) hint.textContent = labels.hint;
+    var isLaunch = !!(tool && tool.submit && tool.submit.mode === "launch");
+    var paramError = tool && !isLaunch ? validateParamValues(tool) : "";
+    if (hint) {
+      hint.textContent = paramError
+        ? t(
+          "Fix the invalid parameter in Step 3 before submitting.",
+          "提交前请先修正第 3 步的参数错误。"
+        )
+        : labels.hint;
+    }
     if (spinner) spinner.hidden = !state.loading;
     btn.disabled = !!state.loading || !state.schema || !tool;
   }
@@ -1013,13 +1685,21 @@
     showErrorBox(err, message, "", "");
   }
 
+  function updateClearControl() {
+    var btn = $("#clear-input");
+    var ta = $("#fasta-input");
+    if (btn) btn.disabled = !(ta && ta.value.length > 0);
+  }
+
   function validateAndUpdate() {
     var tool = currentTool();
     var result = runValidation();
+    updateClearControl();
     renderStats(result);
     renderInputStatus(result);
     updateSubmitSummary(tool);
     updateSubmitButton();
+    updateGuideNext();
     return result;
   }
 
@@ -1032,6 +1712,20 @@
     if (!tool) return;
     state.selectedId = tool.id;
     initValues(tool);
+    if (tool.id !== "end_to_end") {
+      state.moreToolsOpen = true;
+      var more = $("#wb-more-tools");
+      if (more) more.open = true;
+      if (state.toolQuery) {
+        var selectedCard = document.querySelector('.wb-tool-card[data-tool-id="' + tool.id + '"]');
+        if (!selectedCard || selectedCard.hidden) {
+          state.toolQuery = "";
+          var searchInput = $("#tool-search");
+          if (searchInput) searchInput.value = "";
+          applyToolSearch();
+        }
+      }
+    }
     $$(".wb-tool-card").forEach(function (card) {
       var on = card.dataset.toolId === tool.id;
       card.classList.toggle("wb-is-selected", on);
@@ -1043,6 +1737,7 @@
     updateProteinToggle(tool);
     if (!initial) clearSubmitMessages();
     validateAndUpdate();
+    scheduleDraftSave();
   }
 
   function resetDefaults() {
@@ -1054,11 +1749,13 @@
     renderParams(tool);
     clearSubmitMessages();
     validateAndUpdate();
+    scheduleDraftSave();
   }
 
   function setFasta(text, sourceLabel) {
     var ta = $("#fasta-input");
     if (!ta) return;
+    hideUndoClear();
     ta.value = String(text || "");
     state.touched = true;
     if (sourceLabel) {
@@ -1067,6 +1764,7 @@
     }
     clearSubmitMessages();
     validateAndUpdate();
+    scheduleDraftSave();
   }
 
   /* ------------------------------------------------------------ input actions */
@@ -1092,24 +1790,103 @@
     }
   }
 
+  async function loadPlatformAccession(acc) {
+    var input = $("#platform-accession");
+    var btn = $("#load-accession");
+    var info = $("#file-info");
+    var value = String(acc || (input && input.value) || "").trim();
+    if (!value) {
+      showSubmitError(t("Enter a platform sequence accession first.", "请先输入平台序列登录号。"));
+      return;
+    }
+    if (btn) btn.disabled = true;
+    if (info) info.textContent = t("Loading platform record…", "正在载入平台记录…");
+    try {
+      var url = "/api/v1/reference/sequence/" + encodeURIComponent(value) +
+        "?format=fasta&source=auto";
+      var res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) {
+        var detail = "HTTP " + res.status;
+        try {
+          var j = await res.json();
+          if (j && j.error && j.error.message) detail = j.error.message;
+        } catch (_) {}
+        throw new Error(detail);
+      }
+      var text = await res.text();
+      if (!text.trim() || text.trim().charAt(0) !== ">") {
+        throw new Error(t("response is not FASTA", "响应不是 FASTA"));
+      }
+      if (input) input.value = value;
+      setFasta(text, t("Loaded platform record: ", "已载入平台记录：") + value +
+        " (" + formatBytes(new Blob([text]).size) + ")");
+    } catch (err) {
+      if (info) info.textContent = "";
+      showSubmitError(t("Could not load platform record ", "无法载入平台记录 ") + value + ": " +
+        ((err && err.message) || String(err)));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function hideUndoClear() {
+    var box = $("#input-undo");
+    if (box) box.hidden = true;
+    state.undoClear = null;
+  }
+
+  function showUndoClear() {
+    var box = $("#input-undo");
+    var text = $("#input-undo-text");
+    if (!box) return;
+    if (text) text.textContent = t("Input cleared.", "已清空输入。");
+    box.hidden = false;
+  }
+
+  function undoClearInput() {
+    var snapshot = state.undoClear;
+    if (!snapshot) return;
+    hideUndoClear();
+    var ta = $("#fasta-input");
+    var info = $("#file-info");
+    if (ta) ta.value = snapshot.value || "";
+    if (info) info.textContent = snapshot.fileInfo || "";
+    state.touched = true;
+    clearSubmitMessages();
+    validateAndUpdate();
+    scheduleDraftSave();
+    if (ta) ta.focus();
+  }
+
   function clearInput() {
     var ta = $("#fasta-input");
     var file = $("#fasta-file");
     var info = $("#file-info");
+    var previous = ta ? ta.value : "";
+    if (previous && previous.trim()) {
+      state.undoClear = {
+        value: previous,
+        fileInfo: info ? info.textContent : ""
+      };
+      showUndoClear();
+    } else {
+      hideUndoClear();
+    }
     if (ta) ta.value = "";
     if (file) file.value = "";
     if (info) info.textContent = "";
     state.touched = false;
     clearSubmitMessages();
     validateAndUpdate();
+    scheduleDraftSave();
     if (ta) ta.focus();
   }
 
-  function handleFileChange() {
+  function loadFastaFile(file) {
     var input = $("#fasta-file");
     var info = $("#file-info");
-    var file = input && input.files && input.files[0];
     if (!file) return;
+    hideUndoClear();
     if (info) info.textContent = t("Selected file: ", "已选文件：") + file.name + " (" + formatBytes(file.size) + ")";
     if (file.size > MAX_BYTES) {
       var msg = t(
@@ -1121,8 +1898,9 @@
       renderStats(state.validation);
       renderInputStatus(state.validation);
       updateSubmitSummary(currentTool());
+      updateClearControl();
       if (info) info.textContent = t("Rejected file: ", "已拒绝文件：") + file.name + " (" + formatBytes(file.size) + ")";
-      input.value = "";
+      if (input) input.value = "";
       return;
     }
     if (typeof FileReader === "undefined") {
@@ -1137,6 +1915,12 @@
       showSubmitError(t("Could not read the selected file.", "无法读取所选文件。"));
     };
     reader.readAsText(file);
+  }
+
+  function handleFileChange() {
+    var input = $("#fasta-file");
+    var file = input && input.files && input.files[0];
+    if (file) loadFastaFile(file);
   }
 
   /* ------------------------------------------------------------ submit */
@@ -1194,6 +1978,74 @@
     return data;
   }
 
+  function storeFastaHandoff(tool, url, text) {
+    try {
+      if (!text || !text.trim()) return false;
+      var toolId = String((tool && tool.id) || "").toLowerCase();
+      var supported = { sdt: true, phylo: true, consensus: true, walrus: true };
+      if (!supported[toolId]) return false;
+      var target = "";
+      try {
+        target = new URL(url, window.location.href).pathname.replace(/\/index\.html$/i, "").replace(/\/+$/, "");
+      } catch (_) { target = ""; }
+      if (!target) return false;
+      if (window.PVDB_handoff && typeof window.PVDB_handoff.stageTool === "function") {
+        return !!window.PVDB_handoff.stageTool({
+          source: "analysis_workbench",
+          tool: toolId,
+          target: target,
+          fasta: String(text)
+        });
+      }
+      localStorage.setItem("pvdb_tool_handoff_v1", JSON.stringify({
+        v: 1,
+        source: "analysis_workbench",
+        tool: toolId,
+        target: target,
+        fasta: String(text),
+        ts: Date.now()
+      }));
+      return true;
+    } catch (_) { return false; }
+  }
+
+  function handoffSourceLabel(rec) {
+    var source = String((rec && (rec.source || rec.tool)) || "").toLowerCase();
+    if (source.indexOf("virus_assembly") === 0) return t("Virus Assembly", "病毒组装");
+    if (source.indexOf("virus_extract") === 0) return t("Virus-Extract", "病毒序列提取");
+    if (source.indexOf("phylo_marker") === 0) return t("Marker-Gene Phylogeny", "Marker 基因系统发育");
+    if (source.indexOf("consensus") === 0) return t("Consensus Genome", "共识基因组");
+    if (source.indexOf("phylo") === 0) return t("Phylogeny & Synteny", "系统发育与同线性");
+    if (source.indexOf("sdt") === 0) return t("Sequence Demarcation (SDT)", "序列分界（SDT）");
+    if (source.indexOf("walrus") === 0) return t("Virus-Genetics (WALRUS)", "病毒遗传学（WALRUS）");
+    if (source.indexOf("evolution") === 0) return t("Virus-Evolution", "病毒进化");
+    if (source.indexOf("analysis_workbench") === 0) return t("Analysis Workbench", "分析工作台");
+    return String((rec && (rec.source || rec.tool)) || t("another tool", "其他工具"));
+  }
+
+  function consumeFastaHandoff() {
+    var key = "pvdb_analyze_handoff_v1";
+    try {
+      var raw = localStorage.getItem(key);
+      if (!raw) return null;
+      var rec = JSON.parse(raw);
+      var age = Date.now() - Number(rec && rec.ts || 0);
+      var target = String(rec && rec.target || "").replace(/index\.html$/, "");
+      if (!rec || rec.v !== 1 || !rec.fasta || age < 0 || age > 15 * 60 * 1000 ||
+          (target && target !== "/analyze/" && target !== "/analyze")) return null;
+      localStorage.removeItem(key);
+      return rec;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function applyFastaHandoff(rec) {
+    if (!rec || !rec.fasta) return false;
+    setFasta(String(rec.fasta), t("Loaded handoff from ", "已接收来自 ") + handoffSourceLabel(rec));
+    return true;
+  }
+
   async function copyText(text) {
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
@@ -1222,8 +2074,22 @@
     }
   }
 
+  function submitWorkbenchForm() {
+    if (state.loading || state.draftDisabled || isResultMode()) return;
+    var form = $("#wizard");
+    var btn = $("#submit-btn");
+    if (!form || !btn || btn.disabled) return;
+    if (typeof form.requestSubmit === "function") {
+      try { form.requestSubmit(btn); return; } catch (_) {}
+    }
+    if (typeof form.dispatchEvent === "function") {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    }
+  }
+
   async function onSubmit(event) {
     if (event) event.preventDefault();
+    if (state.loading || state.draftDisabled) return;
     var tool = currentTool();
     if (!state.schema) return;
     clearSubmitMessages();
@@ -1250,7 +2116,11 @@
         try { win.opener = null; } catch (_) {}
       }
       var copied = false;
-      if (fastaText && fastaText.trim()) copied = await copyText(fastaText);
+      var handedOff = false;
+      if (fastaText && fastaText.trim()) {
+        handedOff = storeFastaHandoff(tool, absLaunchUrl, fastaText);
+        copied = await copyText(fastaText);
+      }
       if (win && !win.closed) {
         try { win.location.href = absLaunchUrl; } catch (_) {}
         try { win.opener = null; } catch (_) {}
@@ -1266,12 +2136,22 @@
           "The popup was blocked. Allow popups for this page or open the tool page directly: ",
           "弹窗被拦截。请允许本页弹窗，或直接打开工具页面："
         ) + " " + launchUrl);
-      } else {
+      } else if (handedOff) {
         showSubmitStatus(
           copied
-            ? t("FASTA copied to clipboard; tool page opened in a new tab.", "FASTA 已复制到剪贴板；工具页已在新标签页打开。")
-            : t("Tool page opened in a new tab. No FASTA was copied (input empty or clipboard unavailable).", "工具页已在新标签页打开。未复制 FASTA（输入为空或剪贴板不可用）。"),
+            ? t("FASTA handed off for automatic prefill; a clipboard copy is also available.", "FASTA 已交接并将在目标页自动预填；同时已复制到剪贴板。")
+            : t("FASTA handed off for automatic prefill in the target tool page.", "FASTA 已交接，将在目标工具页自动预填。"),
           true
+        );
+      } else if (copied) {
+        showSubmitStatus(
+          t("FASTA copied to clipboard; tool page opened in a new tab (this page does not support automatic prefill).", "FASTA 已复制到剪贴板；工具页已在新标签页打开（此页面不支持自动预填）。"),
+          true
+        );
+      } else {
+        showSubmitStatus(
+          t("Tool page opened in a new tab. No FASTA was handed off (input empty or local storage unavailable).", "工具页已在新标签页打开。未交接 FASTA（输入为空或本地存储不可用）。"),
+          false
         );
       }
       return;
@@ -1290,6 +2170,7 @@
     var paramError = validateParamValues(tool);
     if (paramError) {
       showSubmitError(paramError);
+      focusFirstInvalidParam();
       return;
     }
 
@@ -1325,9 +2206,12 @@
         t("Job accepted (ID: ", "任务已接受（ID：") + jobId + t("). Opening result page…", "），正在打开结果页…"),
         true
       );
+      state.draftDisabled = true;
+      clearDraft();
       window.location.href = pageUrl;
     } catch (err) {
       state.loading = false;
+      state.draftDisabled = false;
       updateSubmitButton();
       showSubmitStatus("", false);
       showSubmitError((err && err.message) ? err.message : String(err));
@@ -1374,6 +2258,8 @@
   }
 
   function renderResultError(message, linkJobId) {
+    state.resultPayload = null;
+    updateCopySummaryButton();
     var box = $("#result-error");
     if (!box) return;
     clear(box);
@@ -1419,6 +2305,8 @@
     var panel = $("#result-panel");
     if (!panel) return;
     state.exampleId = null;
+    state.resultPayload = null;
+    updateCopySummaryButton();
     hideResumeTask();
     restoreWorkbenchChrome();
     updateJobIdDisplay(jobId);
@@ -1449,6 +2337,7 @@
     if (pageLink) pageLink.href = "/task-center/?jobID=" + encodeURIComponent(jobId);
     var progressWrap = $("#result-progress-wrap");
     if (progressWrap) progressWrap.hidden = false;
+    updateGuideNext();
   }
 
   function stopResultPolling() {
@@ -1688,7 +2577,13 @@
       container.appendChild(h("pre", { text: JSON.stringify(rows, null, 2) }));
       return true;
     }
+    var caption = container.lastElementChild;
+    var captionText = "";
+    if (caption && caption.classList && (caption.classList.contains("wb-subhead") || caption.tagName === "H3")) {
+      captionText = String(caption.textContent || "").trim();
+    }
     var table = h("table", { class: "wb-block-table" });
+    table.style.setProperty("--wb-table-cols", String(keys.length));
     var thead = h("thead");
     var headRow = h("tr");
     keys.forEach(function (k) { headRow.appendChild(h("th", { text: String(k).replace(/_/g, " ") })); });
@@ -1701,11 +2596,126 @@
         var val = (r && typeof r === "object") ? getPath(r, k) : undefined;
         tr.appendChild(h("td", { text: fmtValue(val) }));
       });
+      tr.dataset.search = keys.map(function (k) {
+        var val = (r && typeof r === "object") ? getPath(r, k) : r;
+        return val === null || val === undefined ? "" : String(fmtValue(val));
+      }).join(" ").toLowerCase();
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
     var wrap = h("div", { class: "wb-block-table-wrap" });
     wrap.appendChild(table);
+    var filterable = rows.length >= TABLE_FILTER_MIN_ROWS;
+    var filterInput = null;
+    var filterClear = null;
+    var filterCount = null;
+    var filterEmpty = null;
+    var rowNodes = Array.prototype.slice.call(tbody.children);
+    var totalRows = rows.length;
+    function tsvCell(value) {
+      return String(fmtValue(value)).replace(/\t/g, " ").replace(/\r?\n/g, " ");
+    }
+    function visibleRowTexts() {
+      return rowNodes.filter(function (tr) { return !tr.hidden; }).map(function (tr) {
+        return Array.prototype.map.call(tr.children, function (td) {
+          return tsvCell(td.textContent);
+        }).join("\t");
+      });
+    }
+    function updateTableFilter() {
+      if (!filterInput) return;
+      var raw = String(filterInput.value || "").trim().toLowerCase();
+      var tokens = raw ? raw.split(/\s+/).filter(Boolean) : [];
+      var visible = 0;
+      rowNodes.forEach(function (tr) {
+        var hay = tr.dataset.search || "";
+        var match = tokens.every(function (token) { return hay.indexOf(token) !== -1; });
+        tr.hidden = !match;
+        if (match) visible += 1;
+      });
+      wrap.hidden = visible === 0;
+      filterClear.hidden = !raw;
+      filterEmpty.hidden = visible !== 0;
+      filterCount.textContent = raw
+        ? t("Showing " + visible + " / " + totalRows + " rows", "显示 " + visible + " / " + totalRows + " 行")
+        : t(totalRows + " rows", totalRows + " 行");
+      filterInput.setAttribute("aria-label", raw
+        ? (captionText ? t("Filter rows: ", "筛选行：") + captionText : t("Filter rows in this table", "筛选当前表格")) + " (" + visible + " / " + totalRows + ")"
+        : (captionText ? t("Filter rows: ", "筛选行：") + captionText : t("Filter rows in this table", "筛选当前表格")));
+    }
+    if (filterable) {
+      var tableId = "result-table-" + (++tableSeq);
+      table.id = tableId;
+      filterInput = h("input", {
+        type: "search",
+        class: "wb-table-filter-input",
+        placeholder: t("Filter rows in this table…", "筛选本表行…"),
+        "aria-controls": tableId,
+        autocomplete: "off",
+        spellcheck: "false"
+      });
+      filterClear = h("button", {
+        type: "button",
+        class: "wb-table-filter-clear",
+        "aria-label": t("Clear table filter", "清除表格筛选"),
+        title: t("Clear table filter", "清除表格筛选"),
+        text: "×",
+        hidden: true
+      });
+      var copyBtn = h("button", {
+        type: "button",
+        class: "wb-table-copy",
+        text: t("Copy rows", "复制可见行"),
+        title: t("Copy visible rows as TSV", "将当前可见行复制为 TSV"),
+        "aria-label": t("Copy visible rows as TSV", "将当前可见行复制为 TSV")
+      });
+      filterCount = h("span", {
+        class: "wb-table-filter-count",
+        role: "status",
+        "aria-live": "polite"
+      });
+      filterEmpty = h("p", {
+        class: "wb-table-filter-empty",
+        role: "status",
+        text: t("No matching rows. Clear the filter to show all rows.", "没有匹配的行。清除筛选即可显示全部行。"),
+        hidden: true
+      });
+      filterInput.addEventListener("input", updateTableFilter);
+      filterInput.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && filterInput.value) {
+          e.preventDefault();
+          filterInput.value = "";
+          updateTableFilter();
+        }
+      });
+      filterClear.addEventListener("click", function () {
+        filterInput.value = "";
+        updateTableFilter();
+        try { filterInput.focus(); } catch (_) {}
+      });
+      copyBtn.addEventListener("click", function () {
+        var bodyRows = visibleRowTexts();
+        if (!bodyRows.length) return;
+        var text = [keys.join("\t")].concat(bodyRows).join("\n");
+        copyText(text).then(function (ok) {
+          copyBtn.textContent = ok
+            ? t("Copied " + bodyRows.length + " rows", "已复制 " + bodyRows.length + " 行")
+            : t("Copy failed", "复制失败");
+          if (copyBtn._copyTimer) clearTimeout(copyBtn._copyTimer);
+          copyBtn._copyTimer = setTimeout(function () {
+            copyBtn.textContent = t("Copy rows", "复制可见行");
+          }, 1600);
+        });
+      });
+      var filterBar = h("div", { class: "wb-table-filter" });
+      filterBar.appendChild(filterInput);
+      filterBar.appendChild(filterClear);
+      filterBar.appendChild(copyBtn);
+      filterBar.appendChild(filterCount);
+      container.appendChild(filterBar);
+      container.appendChild(filterEmpty);
+      updateTableFilter();
+    }
     container.appendChild(wrap);
     return true;
   }
@@ -1768,8 +2778,8 @@
         container.appendChild(h("p", { class: "wb-subhead", text: t("Per-sequence summary", "逐序列摘要") }));
         rendered = addTable(container, seqRows, [
           "query_id", "status", "reason", "confidence", "length",
-          "best_accession", "species_ictv", "species_ncbi",
-          "kmer_containment", "aligned_identity_pct", "n_orfs"
+          "best_accession", "species_ictv", "species_ncbi", "virus_id",
+          "canonical_name", "kmer_containment", "aligned_identity_pct", "n_orfs"
         ]) || rendered;
       } else if (Array.isArray(summary.rows)) {
         rendered = true;
@@ -1779,6 +2789,16 @@
       rendered = true;
     }
     if (!rendered) container.appendChild(h("p", { class: "wb-empty", text: t("No summary rows were returned.", "未返回摘要行。") }));
+  }
+
+  function entityLink(be) {
+    if (!be || typeof be !== "object") return null;
+    var url = be.entity_url || "";
+    var canonical = be.canonical_name || be.species_ictv || be.species_ncbi || "";
+    if (!url && canonical) url = "/viruspage/?name=" + encodeURIComponent(canonical);
+    if (!url) return null;
+    var label = be.virus_id || canonical || url;
+    return h("a", { href: url, target: "_blank", rel: "noopener", text: label + " ↗" });
   }
 
   function renderBlockClassification(container, b) {
@@ -1794,12 +2814,26 @@
         [t("Best accession", "最佳 accession"), b.best_hit.accession],
         [t("Species (ICTV)", "物种（ICTV）"), b.best_hit.species_ictv],
         [t("Species (NCBI)", "物种（NCBI）"), b.best_hit.species_ncbi],
+        [t("Standard virus ID", "标准化病毒 ID"), b.best_hit.virus_id],
         [t("Family", "科"), b.best_hit.family],
         [t("Genus", "属"), b.best_hit.genus],
         [t("Order", "目"), b.best_hit.order],
         [t("Reference length", "参考长度"), b.best_hit.length],
         [t("k-mer containment", "k-mer containment"), b.best_hit.kmer_containment]
       ]) || has;
+      var ent = entityLink(b.best_hit);
+      if (ent) {
+        var dl = h("dl", { class: "wb-kv" });
+        dl.appendChild(h("dt", { text: t("Knowledge base", "病毒知识库") }));
+        var dd = h("dd");
+        dd.appendChild(ent);
+        if (b.best_hit.canonical_name && b.best_hit.virus_id) {
+          dd.appendChild(document.createTextNode(" · " + b.best_hit.canonical_name));
+        }
+        dl.appendChild(dd);
+        container.appendChild(dl);
+        has = true;
+      }
     }
     if (Array.isArray(b.hits) && b.hits.length) {
       container.appendChild(h("p", { class: "wb-subhead", text: t("Ranked hits", "排序命中") }));
@@ -1957,6 +2991,70 @@
     evidence: renderBlockEvidence
   };
 
+  function blockSummaryText(key, block) {
+    var b = block || {};
+    if (key === "classification") {
+      if (b.status === "classified") {
+        var species = (b.best_hit && (b.best_hit.species_ictv || b.best_hit.species_ncbi)) ||
+          b.species_ictv || b.species_ncbi || "";
+        return t("Classified", "已分类") + (species ? " · " + species : "");
+      }
+      if (b.status === "uncertain") return t("Uncertain — review the note", "未确定——请查看说明");
+      if (Array.isArray(b.hits)) return b.hits.length + t(" ranked hit(s)", " 条排序命中");
+    }
+    if (key === "annotation" && b.n_orfs !== undefined && b.n_orfs !== null) {
+      return t(b.n_orfs + " ORFs predicted", "预测 " + b.n_orfs + " 个 ORF");
+    }
+    if (key === "host_vector") {
+      var hosts = Array.isArray(b.hosts) ? b.hosts.length : 0;
+      var vectors = Array.isArray(b.vectors) ? b.vectors.length : 0;
+      if (hosts || vectors) return t(hosts + " hosts · " + vectors + " vectors", hosts + " 个宿主 · " + vectors + " 个媒介");
+    }
+    if (key === "symptoms") {
+      if (Array.isArray(b.diseases) && b.diseases.length) {
+        return t(b.diseases.length + " disease entities", b.diseases.length + " 个疾病实体");
+      }
+      if (b.photo_count !== undefined || b.control_count !== undefined) {
+        return t(
+          (b.photo_count || 0) + " photos · " + (b.control_count || 0) + " control records",
+          (b.photo_count || 0) + " 张照片 · " + (b.control_count || 0) + " 条防控记录"
+        );
+      }
+    }
+    if (key === "quarantine" && b.n_rows !== undefined && b.n_rows !== null) {
+      return t(b.n_rows + " quarantine rows", b.n_rows + " 条检疫记录");
+    }
+    if (key === "primers" && b.n_pairs !== undefined && b.n_pairs !== null) {
+      return t(b.n_pairs + " primer pairs", b.n_pairs + " 对引物");
+    }
+    if (key === "identity") {
+      var method = b.method ? String(b.method) + " · " : "";
+      if (Array.isArray(b.top_hits) && b.top_hits.length) {
+        return method + t(b.top_hits.length + " top hits", b.top_hits.length + " 条最佳命中");
+      }
+      return method ? method.replace(/ · $/, "") : "";
+    }
+    if (key === "phylogeny") {
+      var tips = Array.isArray(b.tips) ? b.tips.length : (Number(b.tips) || 0);
+      if (tips || b.method) {
+        var parts = [];
+        if (b.method) parts.push(String(b.method));
+        if (tips) parts.push(t(tips + " tips", tips + " 个叶节点"));
+        return parts.join(" · ");
+      }
+    }
+    if (key === "evidence") {
+      var evCount = b.n_records !== undefined && b.n_records !== null ? b.n_records : b.count;
+      if (evCount !== undefined && evCount !== null) {
+        return t(evCount + " evidence records", evCount + " 条证据记录");
+      }
+      if (Array.isArray(b.sources) && b.sources.length) {
+        return t(b.sources.length + " sources", b.sources.length + " 个来源");
+      }
+    }
+    return "";
+  }
+
   function renderBlocks(blocks, container) {
     clear(container);
     if (!blocks || typeof blocks !== "object") {
@@ -1969,16 +3067,125 @@
       emptyNote(container);
       return;
     }
+    var openKey = keys.indexOf("classification") !== -1 ? "classification" : keys[0];
+    var sections = [];
+    var toolbar = null;
+    var countEl = null;
+    var expandBtn = null;
+    var collapseBtn = null;
+    var jumpSelect = null;
+    function updateResultToolbar() {
+      if (!toolbar) return;
+      var openCount = 0;
+      sections.forEach(function (s) { if (s.open) openCount += 1; });
+      if (countEl) {
+        countEl.textContent = t(
+          openCount + " / " + sections.length + " open",
+          "已展开 " + openCount + " / " + sections.length
+        );
+      }
+      if (expandBtn) expandBtn.disabled = openCount === sections.length;
+      if (collapseBtn) collapseBtn.disabled = openCount === 0;
+    }
+    if (keys.length > 1) {
+      toolbar = h("div", { class: "wb-result-toolbar", role: "group" });
+      toolbar.setAttribute("aria-label", t("Result sections", "结果区块"));
+      toolbar.appendChild(h("span", {
+        class: "wb-result-toolbar-label",
+        text: t("Result sections", "结果区块")
+      }));
+      countEl = h("span", { class: "wb-result-toolbar-count" });
+      toolbar.appendChild(countEl);
+      jumpSelect = h("select", {
+        class: "wb-result-jump",
+        id: "result-jump",
+        "aria-label": t("Jump to result section", "跳转到结果区块"),
+        title: t("Jump to result section", "跳转到结果区块")
+      });
+      jumpSelect.appendChild(h("option", {
+        value: "",
+        text: t("Jump to section…", "跳转到区块…"),
+        selected: true,
+        disabled: true
+      }));
+      keys.forEach(function (key) {
+        var jumpTitle = BLOCK_TITLES[key] || [String(key).replace(/_/g, " "), ""];
+        jumpSelect.appendChild(h("option", {
+          value: key,
+          text: pickText(jumpTitle[0], jumpTitle[1])
+        }));
+      });
+      jumpSelect.addEventListener("change", function () {
+        var targetKey = jumpSelect.value;
+        if (!targetKey) return;
+        var target = null;
+        sections.forEach(function (s) {
+          if (s.dataset && s.dataset.resultBlock === targetKey) target = s;
+        });
+        if (target) {
+          target.open = true;
+          updateResultToolbar();
+          scrollToEl(target);
+        }
+        jumpSelect.value = "";
+      });
+      toolbar.appendChild(jumpSelect);
+      expandBtn = h("button", {
+        type: "button",
+        class: "wb-btn wb-btn-ghost wb-result-tool-btn",
+        text: t("Expand all", "全部展开")
+      });
+      collapseBtn = h("button", {
+        type: "button",
+        class: "wb-btn wb-btn-ghost wb-result-tool-btn",
+        text: t("Collapse all", "全部收起")
+      });
+      expandBtn.addEventListener("click", function () {
+        sections.forEach(function (s) { s.open = true; });
+        updateResultToolbar();
+      });
+      collapseBtn.addEventListener("click", function () {
+        sections.forEach(function (s) { s.open = false; });
+        updateResultToolbar();
+      });
+      toolbar.appendChild(expandBtn);
+      toolbar.appendChild(collapseBtn);
+      container.appendChild(toolbar);
+    }
     keys.forEach(function (key) {
       var block = blocks[key];
       var title = BLOCK_TITLES[key] || [String(key).replace(/_/g, " "), ""];
+      var section = h("details", {
+        class: "wb-result-section",
+        dataset: { resultBlock: key, primary: key === openKey ? "true" : "false" }
+      });
+      section.open = key === openKey;
+      var summary = h("summary", { class: "wb-result-section-summary" });
+      var titleWrap = h("span", { class: "wb-result-section-title-wrap" });
+      titleWrap.appendChild(h("span", { class: "wb-result-section-title", text: title[0] }));
+      if (title[1]) {
+        titleWrap.appendChild(h("span", { class: "wb-result-section-zh", lang: "zh-CN", text: title[1] }));
+      }
+      summary.appendChild(titleWrap);
+      var summaryText = blockSummaryText(key, block);
+      if (summaryText) {
+        summary.appendChild(h("span", { class: "wb-result-section-meta", text: summaryText }));
+      }
+      var hint = h("span", { class: "wb-result-section-hint" });
+      hint.appendChild(h("span", { class: "wb-details-closed-label", text: t("Show details", "展开详情") }));
+      hint.appendChild(h("span", { class: "wb-details-open-label", text: t("Hide details", "收起详情") }));
+      summary.appendChild(hint);
+      section.appendChild(summary);
       var card = h("section", { class: "wb-block", dataset: { block: key } });
-      card.appendChild(resultHeading(title[0], title[1]));
       var renderer = BLOCK_RENDERERS[key];
       if (renderer) renderer(card, block);
       else renderGenericBlock(card, block);
-      container.appendChild(card);
+      section.appendChild(card);
+      sections.push(section);
+      section.addEventListener("toggle", updateResultToolbar);
+      container.appendChild(section);
     });
+    updateResultToolbar();
   }
 
   function renderManifest(manifest) {
@@ -2010,8 +3217,71 @@
     if (pageLink) pageLink.href = "/task-center/?jobID=" + encodeURIComponent(jobId);
   }
 
+  function resetCopySummaryLabel() {
+    var btn = $("#copy-summary");
+    if (btn) btn.textContent = t("Copy summary", "复制摘要");
+  }
+
+  function updateCopySummaryButton() {
+    var btn = $("#copy-summary");
+    if (!btn) return;
+    btn.disabled = !state.resultPayload;
+    resetCopySummaryLabel();
+  }
+
+  function buildCopySummaryText() {
+    var payload = state.resultPayload;
+    if (!payload) return "";
+    var lines = [t("PVDP Analysis Workbench", "PVDP 分析工作台")];
+    if (state.jobId) lines.push(t("Job ID: ", "任务 ID：") + state.jobId);
+    else if (state.exampleId) lines.push(t("Public example: ", "公开示例：") + state.exampleId);
+    if (state.resultStatus) lines.push(t("Status: ", "状态：") + state.resultStatus);
+    var summary = payload.summary;
+    if (summary && typeof summary === "object" && !Array.isArray(summary)) {
+      Object.keys(summary).forEach(function (key) {
+        var value = summary[key];
+        if (value === null || value === undefined || typeof value === "object") return;
+        lines.push(key + ": " + fmtValue(value));
+      });
+      var rows = Array.isArray(summary.rows)
+        ? summary.rows
+        : (Array.isArray(summary.per_sequence) ? summary.per_sequence : []);
+      if (rows.length) {
+        lines.push(t("Per-sequence summary:", "逐序列摘要："));
+        rows.forEach(function (row) {
+          if (!row || typeof row !== "object") {
+            lines.push("- " + fmtValue(row));
+            return;
+          }
+          var bits = [];
+          ["query_id", "status", "confidence", "best_accession", "species_ictv", "species_ncbi", "length"].forEach(function (key) {
+            if (row[key] !== undefined && row[key] !== null && row[key] !== "") {
+              bits.push(key + "=" + fmtValue(row[key]));
+            }
+          });
+          if (!bits.length) {
+            Object.keys(row).slice(0, 8).forEach(function (key) {
+              var value = row[key];
+              if (value === null || value === undefined || typeof value === "object") return;
+              bits.push(key + "=" + fmtValue(value));
+            });
+          }
+          lines.push("- " + bits.join(" | "));
+        });
+      }
+    } else if (Array.isArray(summary)) {
+      summary.forEach(function (row) { lines.push("- " + fmtValue(row)); });
+    } else if (summary !== undefined && summary !== null) {
+      lines.push(fmtValue(summary));
+    }
+    return lines.join("\n");
+  }
+
   function renderResult(payload, jobId, example) {
     payload = payload || {};
+    state.resultPayload = payload;
+    state.resultStatus = (payload && payload.status) || (example ? "saved" : state.resultStatus);
+    updateCopySummaryButton();
     var summaryHost = $("#result-summary");
     if (summaryHost) {
       clear(summaryHost);
@@ -2048,6 +3318,8 @@
     state.resultGeneration += 1;
     state.exampleId = example.id;
     state.jobId = null;
+    state.resultPayload = null;
+    updateCopySummaryButton();
     state.resultStatus = "saved";
     state.resultErrors = 0;
     stopResultPolling();
@@ -2090,6 +3362,7 @@
       another.setAttribute("data-i18n", "Start a new analysis|开始新的分析");
       another.textContent = t("Start a new analysis", "开始新的分析");
     }
+    updateGuideNext();
   }
 
   function renderPublicExampleMeta(payload, manifest) {
@@ -2138,7 +3411,9 @@
     state.resultGeneration += 1;
     state.jobId = null;
     state.exampleId = null;
+    state.resultPayload = null;
     state.resultStatus = "";
+    updateCopySummaryButton();
     clearActiveJob();
     hideResumeTask();
     restoreWorkbenchChrome();
@@ -2155,17 +3430,378 @@
     clear($("#result-summary"));
     clear($("#result-blocks"));
     clear($("#result-downloads"));
+    state.draftDisabled = false;
+    scheduleDraftSave();
     var ta = $("#fasta-input");
     if (ta) {
       try { ta.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
       ta.focus();
     }
+    updateGuideNext();
+  }
+
+  /* ------------------------------------------------------------ onboarding guide */
+  var GUIDE_DONE_KEY = "pvdb_analyze_guide_v1";
+  var TOUR_STEPS = [
+    {
+      target: "#wb-stepper",
+      title: ["Four steps at a glance", "四步流程一览"],
+      body: [
+        "This sticky progress bar shows where you are: input a sequence, choose a tool, check parameters and submit. Step 1 is to add a sequence; the fastest way is the TMV example button at the top of the page.",
+        "这条吸顶进度条显示你当前所在的位置：输入序列、选择工具、检查参数、提交任务。第 1 步是放入序列，最快的方式是页面顶部的 TMV 示例按钮。"
+      ]
+    },
+    {
+      target: "#step-1",
+      title: ["Step 1 · Add your sequence", "第 1 步 · 放入序列"],
+      body: [
+        "Paste FASTA into the box, upload a .fa/.fasta file, load a platform record by accession, or press “Load example”. The counters under the box confirm records and length as you type.",
+        "把 FASTA 粘贴到输入框、上传 .fa/.fasta 文件、按登录号载入平台记录，或点“载入示例”。输入框下方的计数会实时确认记录数和长度。"
+      ]
+    },
+    {
+      target: "#tool-list",
+      title: ["Step 2 · Pick exactly one program", "第 2 步 · 只选一个程序"],
+      body: [
+        "Only the selected card runs. First time with one sequence? Pick End-to-End Workflow for a one-pass summary. With assembled contigs pick Virus-Identify; with a CDS alignment pick SDT or Virus-Evolution.",
+        "只会运行选中的卡片。第一次用且只有一条序列？选“全流程工作流”一次看汇总；有组装 contigs 选“病毒鉴定”；有 CDS 比对选 SDT 或“病毒进化”。"
+      ]
+    },
+    {
+      target: "#step-3",
+      title: ["Step 3 · Parameters (defaults are fine)", "第 3 步 · 参数（默认即可）"],
+      body: [
+        "Defaults suit most queries. Each field shows its default and range; open the info button for plain-language help, or press Reset defaults at any time.",
+        "默认值适用于大多数查询。每个字段都标明默认值和范围；点信息按钮看通俗说明，随时可以点“恢复默认”。"
+      ]
+    },
+    {
+      target: "#step-4",
+      title: ["Step 4 · Submit and read the result", "第 4 步 · 提交并查看结果"],
+      body: [
+        "Check the summary, then press Submit. Server jobs return a Job ID and render results above; browser-local tools open in a new tab with your FASTA handed off. Keep the Job ID to reopen the run.",
+        "检查摘要后点击提交。服务器任务会生成 Job ID 并在上方显示结果；浏览器本地工具会在新标签页打开并带上 FASTA。请保留 Job ID 以便再次打开。"
+      ]
+    }
+  ];
+  var tour = { active: false, index: 0, target: null };
+
+  function tourDone() {
+    try { return !!localStorage.getItem(GUIDE_DONE_KEY); } catch (_) { return false; }
+  }
+  function markTourDone() {
+    try { localStorage.setItem(GUIDE_DONE_KEY, String(Date.now())); } catch (_) {}
+  }
+  function isResultMode() {
+    if (state.jobId || state.exampleId) return true;
+    var panel = $("#result-panel");
+    return !!(panel && !panel.hidden);
+  }
+  function prefersReducedMotion() {
+    try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (_) { return false; }
+  }
+  function scrollToEl(el) {
+    if (!el || typeof el.scrollIntoView !== "function") return;
+    try { el.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "center" }); } catch (_) { el.scrollIntoView(); }
+  }
+  function setGuideNext(tone, text, actionLabel, actionKey) {
+    var bar = $("#guide-next");
+    if (!bar) return;
+    bar.classList.remove("wb-is-ready", "wb-is-warn");
+    if (tone === "ready") bar.classList.add("wb-is-ready");
+    else if (tone === "warn") bar.classList.add("wb-is-warn");
+    var textEl = $("#guide-next-text");
+    if (textEl) textEl.textContent = text || "";
+    var btn = $("#guide-next-action");
+    if (btn) {
+      if (actionLabel && actionKey) {
+        btn.hidden = false;
+        btn.textContent = actionLabel;
+        btn.dataset.guideAction = actionKey;
+      } else {
+        btn.hidden = true;
+        btn.textContent = "";
+        delete btn.dataset.guideAction;
+      }
+    }
+  }
+  function updateStepper() {
+    var nav = $("#wb-stepper");
+    if (!nav) return;
+    nav.hidden = isResultMode();
+    if (nav.hidden) return;
+    var v = state.validation || { empty: true, ok: false };
+    var tool = currentTool();
+    var paramError = tool ? validateParamValues(tool) : "";
+    var current = 1;
+    if (v.empty || !v.ok) current = 1;
+    else if (!tool) current = 2;
+    else if (paramError) current = 3;
+    else current = 4;
+    var currentItem = null;
+    $$(".wb-stepper-item").forEach(function (item) {
+      var n = Number(item.getAttribute("data-step")) || 0;
+      var stateName = n < current ? "done" : (n === current ? "current" : "upcoming");
+      if (n === 1 && current === 1 && !v.empty && !v.ok) stateName = "error";
+      if (n === 3 && current === 3 && paramError) stateName = "error";
+      item.classList.remove("wb-is-done", "wb-is-current", "wb-is-upcoming", "wb-is-error");
+      item.classList.add("wb-is-" + stateName);
+      if (n === current) currentItem = item;
+      var link = item.querySelector(".wb-stepper-link");
+      if (link) {
+        if (stateName === "current") link.setAttribute("aria-current", "step");
+        else link.removeAttribute("aria-current");
+      }
+    });
+    var list = nav.querySelector(".wb-stepper-list");
+    if (list && currentItem && list.scrollWidth > list.clientWidth + 1) {
+      var listRect = list.getBoundingClientRect();
+      var itemRect = currentItem.getBoundingClientRect();
+      var target = list.scrollLeft + (itemRect.left - listRect.left) - (list.clientWidth - itemRect.width) / 2;
+      target = Math.max(0, Math.min(target, list.scrollWidth - list.clientWidth));
+      if (Math.abs(list.scrollLeft - target) > 2) {
+        try {
+          list.scrollTo({ left: target, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+        } catch (_) {
+          list.scrollLeft = target;
+        }
+      }
+    }
+  }
+  function updateGuideNext() {
+    updateStepper();
+    var bar = $("#guide-next");
+    if (!bar) return;
+    if (isResultMode()) { bar.hidden = true; return; }
+    bar.hidden = false;
+    if (!state.schema) {
+      setGuideNext("info", t("Loading tools…", "正在加载工具…"), "", "");
+      return;
+    }
+    var tool = currentTool();
+    var v = state.validation || { empty: true, ok: false, records: [] };
+    var name = tool ? toolDisplayName(tool) : "";
+    if (v.empty) {
+      if (tool) {
+        setGuideNext("info", t(
+          "Selected: " + name + ". Add FASTA in Step 1.",
+          "已选：" + name + "。下一步：在第 1 步放入 FASTA。"
+        ), t("Load example", "载入示例"), "load");
+      } else {
+        setGuideNext("info", t(
+          "Add FASTA in Step 1, or try the TMV example.",
+          "第 1 步：放入 FASTA，或用 TMV 示例试一次。"
+        ), t("Try the TMV example", "用 TMV 示例试一次"), "demo");
+      }
+      return;
+    }
+    if (!v.ok) {
+      setGuideNext("warn", t(
+        "Fix the validation message in Step 1.",
+        "请按第 1 步的提示修正输入。"
+      ), "", "");
+      return;
+    }
+    var records = (v.records || []).length;
+    var nt = (v.totalNt || 0).toLocaleString();
+    if (!tool) {
+      setGuideNext("info", t(
+        "Input OK: " + records + " record(s), " + nt + " nt. Pick a program in Step 2.",
+        "输入有效：" + records + " 条记录，" + nt + " nt。在第 2 步选择程序。"
+      ), t("Pick the recommended program", "选择推荐程序"), "pick");
+      return;
+    }
+    var isLaunch = !!(tool.submit && tool.submit.mode === "launch");
+    var paramError = isLaunch ? "" : validateParamValues(tool);
+    if (paramError) {
+      setGuideNext("warn", t(
+        "Fix the invalid parameter marked in Step 3.",
+        "请修正第 3 步标记的参数错误。"
+      ), t("Review Step 3", "检查第 3 步"), "params");
+      return;
+    }
+    if (isLaunch) {
+      setGuideNext("ready", t(
+        "Ready: " + name + " (browser-local). Open it in Step 4.",
+        "已就绪：" + name + "（浏览器本地）。在第 4 步打开工具。"
+      ), t("Go to Step 4", "前往第 4 步"), "submit");
+    } else {
+      setGuideNext("ready", t(
+        "Ready: " + name + " · " + records + " record(s), " + nt + " nt. Review Step 4 and submit.",
+        "已就绪：" + name + " · " + records + " 条记录，" + nt + " nt。检查第 4 步并提交。"
+      ), t("Go to Step 4", "前往第 4 步"), "submit");
+    }
+  }
+  function runGuideAction(key) {
+    if (key === "demo") { runQuickDemo(); return; }
+    if (key === "load") { loadExample(); return; }
+    if (key === "params") {
+      scrollToEl($("#step-3"));
+      focusFirstInvalidParam();
+      return;
+    }
+    if (key === "pick") {
+      if (!state.schema) return;
+      selectTool("end_to_end");
+      scrollToEl($("#tool-list"));
+      return;
+    }
+    if (key === "submit") {
+      scrollToEl($("#step-4"));
+      var btn = $("#submit-btn");
+      if (btn && !btn.disabled) {
+        try { btn.focus({ preventScroll: true }); } catch (_) { btn.focus(); }
+      }
+    }
+  }
+  async function runQuickDemo() {
+    if (!state.schema) { state.pendingDemo = true; return; }
+    var btn = $("#quick-demo");
+    if (btn && btn.disabled) return;
+    if (btn) btn.disabled = true;
+    try {
+      selectTool("end_to_end", true);
+      await loadExample();
+      scrollToEl($("#step-4"));
+      var submit = $("#submit-btn");
+      if (submit && !submit.disabled) {
+        try { submit.focus({ preventScroll: true }); } catch (_) { submit.focus(); }
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+  function clearTourTarget() {
+    if (tour.target && tour.target.classList) tour.target.classList.remove("wb-tour-target");
+    tour.target = null;
+  }
+  function hasDriverTour() {
+    return !!(window.PVDPTour && typeof window.PVDPTour.start === "function"
+      && window.driver && window.driver.js && typeof window.driver.js.driver === "function");
+  }
+  function driverTourActive() {
+    return !!(hasDriverTour() && typeof window.PVDPTour.isActive === "function" && window.PVDPTour.isActive());
+  }
+  function endTour() {
+    if (driverTourActive()) {
+      try { window.PVDPTour.stop(); } catch (_) {}
+    }
+    tour.active = false;
+    clearTourTarget();
+    var card = $("#wb-tour");
+    if (card) card.hidden = true;
+    markTourDone();
+  }
+  function positionTourCard() {
+    var card = $("#wb-tour");
+    var target = tour.target;
+    if (!card || card.hidden || !target) return;
+    var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 768;
+    var r = target.getBoundingClientRect();
+    var cw = card.offsetWidth || 340;
+    var ch = card.offsetHeight || 190;
+    /* Keep the card clear of the fixed cookie notice (if still open) and the viewport edges. */
+    var reserve = 0;
+    var cookie = $("#pvdb-cookie-notice");
+    if (cookie && cookie.getBoundingClientRect && cookie.getBoundingClientRect().height) {
+      var cr = cookie.getBoundingClientRect();
+      if (cr.top < vh && cr.bottom > 0) reserve = Math.max(0, vh - cr.top) + 8;
+    }
+    var limit = vh - 12 - reserve;
+    var left = Math.max(12, Math.min(r.left, vw - cw - 12));
+    var top = r.bottom + 12;
+    if (top + ch > limit) {
+      var above = r.top - ch - 12;
+      top = above >= 12 ? above : Math.max(12, limit - ch);
+    }
+    card.style.left = left + "px";
+    card.style.top = Math.max(12, top) + "px";
+  }
+  function renderTourStep() {
+    if (!tour.active) return;
+    var step = TOUR_STEPS[tour.index];
+    if (!step) { endTour(); return; }
+    var card = $("#wb-tour");
+    if (!card) return;
+    clearTourTarget();
+    var target = $(step.target);
+    if (!target) {
+      tour.index += 1;
+      if (tour.index >= TOUR_STEPS.length) { endTour(); return; }
+      renderTourStep();
+      return;
+    }
+    tour.target = target;
+    target.classList.add("wb-tour-target");
+    var count = $("#wb-tour-count");
+    if (count) count.textContent = t(
+      "GUIDED TOUR · STEP " + (tour.index + 1) + " OF " + TOUR_STEPS.length,
+      "使用引导 · 第 " + (tour.index + 1) + " / " + TOUR_STEPS.length + " 步"
+    );
+    var title = $("#wb-tour-title");
+    if (title) title.textContent = pickText(step.title[0], step.title[1]);
+    var body = $("#wb-tour-body");
+    if (body) body.textContent = pickText(step.body[0], step.body[1]);
+    var prev = $("#wb-tour-prev");
+    if (prev) {
+      prev.hidden = tour.index === 0;
+      prev.textContent = t("Back", "上一步");
+    }
+    var next = $("#wb-tour-next");
+    if (next) next.textContent = tour.index === TOUR_STEPS.length - 1 ? t("Finish", "完成") : t("Next", "下一步");
+    var skip = $("#wb-tour-skip");
+    if (skip) skip.textContent = t("Skip tour", "跳过引导");
+    card.hidden = false;
+    if (prefersReducedMotion()) {
+      var y = target.getBoundingClientRect().top + (window.pageYOffset || 0) - 120;
+      try { window.scrollTo(0, Math.max(0, y)); } catch (_) {}
+    } else {
+      scrollToEl(target);
+    }
+    positionTourCard();
+    setTimeout(positionTourCard, 60);
+    setTimeout(positionTourCard, 380);
+    setTimeout(positionTourCard, 700);
+    if (next) {
+      try { next.focus({ preventScroll: true }); } catch (_) { next.focus(); }
+    }
+  }
+  function startTour() {
+    if (hasDriverTour()) {
+      if (driverTourActive()) return;
+      try { window.PVDPTour.start("analyze", { auto: false }); } catch (_) {}
+      return;
+    }
+    var card = $("#wb-tour");
+    if (!card) return;
+    tour.active = true;
+    tour.index = 0;
+    renderTourStep();
+  }
+  function tourNext() {
+    if (!tour.active) return;
+    if (tour.index >= TOUR_STEPS.length - 1) { endTour(); return; }
+    tour.index += 1;
+    renderTourStep();
+  }
+  function tourPrev() {
+    if (!tour.active || tour.index <= 0) return;
+    tour.index -= 1;
+    renderTourStep();
+  }
+  function maybeAutoStartTour() {
+    if (hasDriverTour()) return;
+    if (tourDone() || isResultMode()) return;
+    startTour();
   }
 
   /* ------------------------------------------------------------ boot */
 
   function showSchemaError(err) {
     var box = $("#schema-error");
+    var guideBar = $("#guide-next");
+    if (guideBar) guideBar.hidden = true;
     if (box) {
       box.hidden = false;
       var detail = h("div", { class: "wb-muted", text: String((err && err.message) || err || "") });
@@ -2192,11 +3828,26 @@
         return (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.id).localeCompare(String(b.id));
       });
       renderToolList();
+      var handoffTool = "";
+      if (pendingHandoff) {
+        var handoffRec = pendingHandoff;
+        pendingHandoff = null;
+        handoffTool = handoffRec.tool ? String(handoffRec.tool) : "";
+        applyFastaHandoff(handoffRec);
+      }
+      var draftRestored = restoreDraftIfAvailable();
       var requested = "";
       try { requested = new URLSearchParams(window.location.search).get("tool") || ""; } catch (_) {}
-      var preset = requested ? state.tools.filter(function (x) { return x.id === requested; })[0] : null;
+      var requestedIds = [requested, handoffTool];
+      var preset = null;
+      for (var ri = 0; ri < requestedIds.length && !preset; ri++) {
+        if (!requestedIds[ri]) continue;
+        preset = state.tools.filter(function (x) { return x.id === requestedIds[ri]; })[0] || null;
+      }
       if (preset) {
         selectTool(preset.id, true);
+      } else if (draftRestored && currentTool()) {
+        selectTool(currentTool().id, true);
       } else {
         state.selectedId = null;
         renderToolDescription(null);
@@ -2204,26 +3855,105 @@
         updateProteinToggle(null);
         validateAndUpdate();
       }
+      updateGuideNext();
+      if (state.pendingDemo) {
+        state.pendingDemo = false;
+        runQuickDemo();
+      }
+      maybeAutoStartTour();
     } catch (err) {
       showSchemaError(err);
     }
   }
 
   function bindEvents() {
+    var map = $("#wb-flowmap");
+    if (map) {
+      // Keep direct links to existing jobs and preselected tools focused on their content.
+      var query = new URLSearchParams(window.location.search);
+      if (location.hash !== "#wb-flowmap" &&
+          (query.has("tool") || query.has("jobID") || query.has("jobid") || query.has("acc") || query.has("accession") || query.has("example") || /^#step-/.test(location.hash))) {
+        map.open = false;
+      }
+      map.addEventListener("click", function (event) {
+        var link = event.target.closest("a[data-pick-tool]");
+        if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        var id = link.dataset.pickTool;
+        if (!state.tools.some(function (tool) { return tool.id === id; })) return;
+        event.preventDefault();
+        selectTool(id);
+        var input = $("#fasta-input");
+        var target = input.value.trim() ? $("#tool-description") : input;
+        if (target !== input) target.tabIndex = -1;
+        target.focus({ preventScroll: true });
+        scrollToEl(target);
+      });
+    }
     var ta = $("#fasta-input");
     if (ta) {
       ta.addEventListener("input", function () {
+        if (state.undoClear) hideUndoClear();
         state.touched = true;
         clearSubmitMessages();
         validateAndUpdate();
+        scheduleDraftSave();
       });
     }
     var file = $("#fasta-file");
     if (file) file.addEventListener("change", handleFileChange);
     var loadBtn = $("#load-example");
     if (loadBtn) loadBtn.addEventListener("click", loadExample);
+    var accBtn = $("#load-accession");
+    if (accBtn) accBtn.addEventListener("click", function () { loadPlatformAccession(); });
+    var accInput = $("#platform-accession");
+    if (accInput) {
+      accInput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          loadPlatformAccession();
+        }
+      });
+    }
     var clearBtn = $("#clear-input");
     if (clearBtn) clearBtn.addEventListener("click", clearInput);
+    var undoBtn = $("#undo-clear-btn");
+    if (undoBtn) undoBtn.addEventListener("click", undoClearInput);
+    var undoDismiss = $("#input-undo-dismiss");
+    if (undoDismiss) undoDismiss.addEventListener("click", hideUndoClear);
+    var stepOne = $("#step-1");
+    if (stepOne) {
+      var dragDepth = 0;
+      function hasFileDrag(e) {
+        var dt = e && e.dataTransfer;
+        if (!dt || !dt.types) return false;
+        return Array.prototype.indexOf.call(dt.types, "Files") !== -1;
+      }
+      stepOne.addEventListener("dragenter", function (e) {
+        if (!hasFileDrag(e)) return;
+        e.preventDefault();
+        dragDepth += 1;
+        stepOne.classList.add("wb-is-dragging");
+      });
+      stepOne.addEventListener("dragover", function (e) {
+        if (!hasFileDrag(e)) return;
+        e.preventDefault();
+        try { e.dataTransfer.dropEffect = "copy"; } catch (_) {}
+        stepOne.classList.add("wb-is-dragging");
+      });
+      stepOne.addEventListener("dragleave", function (e) {
+        if (!hasFileDrag(e)) return;
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (!dragDepth) stepOne.classList.remove("wb-is-dragging");
+      });
+      stepOne.addEventListener("drop", function (e) {
+        if (!hasFileDrag(e)) return;
+        e.preventDefault();
+        dragDepth = 0;
+        stepOne.classList.remove("wb-is-dragging");
+        var files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length) loadFastaFile(files[0]);
+      });
+    }
     var resetBtn = $("#reset-defaults");
     if (resetBtn) resetBtn.addEventListener("click", resetDefaults);
     var protein = $("#protein-toggle");
@@ -2232,10 +3962,31 @@
         state.proteinInput = !!protein.checked;
         state.touched = true;
         validateAndUpdate();
+        scheduleDraftSave();
       });
     }
     var form = $("#wizard");
-    if (form) form.addEventListener("submit", onSubmit);
+    if (form) {
+      form.addEventListener("submit", onSubmit);
+      form.addEventListener("keydown", function (e) {
+        if (e.key !== "Enter") return;
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          submitWorkbenchForm();
+          return;
+        }
+        if (e.defaultPrevented) return;
+        var target = e.target;
+        if (!target || target.tagName !== "INPUT") return;
+        if (target.type === "checkbox" || target.type === "radio" ||
+            target.type === "file" || target.type === "submit") return;
+        e.preventDefault();
+      });
+    }
+    var discardDraftBtn = $("#draft-discard-btn");
+    if (discardDraftBtn) discardDraftBtn.addEventListener("click", discardDraft);
+    var dismissDraftBtn = $("#draft-dismiss-btn");
+    if (dismissDraftBtn) dismissDraftBtn.addEventListener("click", dismissDraftNotice);
     var another = $("#run-another");
     if (another) another.addEventListener("click", resetFromResult);
     var copyJob = $("#copy-jobid");
@@ -2251,6 +4002,19 @@
         });
       });
     }
+    var copySummary = $("#copy-summary");
+    if (copySummary) {
+      copySummary.addEventListener("click", function () {
+        var text = buildCopySummaryText();
+        if (!text) return;
+        copyText(text).then(function (ok) {
+          copySummary.textContent = ok ? t("Summary copied", "已复制摘要") : t("Copy failed", "复制失败");
+          setTimeout(function () {
+            if (copySummary) copySummary.textContent = t("Copy summary", "复制摘要");
+          }, 1600);
+        });
+      });
+    }
     var resumeClose = $("#resume-task-close");
     if (resumeClose) {
       resumeClose.addEventListener("click", function () {
@@ -2258,10 +4022,45 @@
         hideResumeTask();
       });
     }
+    var guideStart = $("#guide-start");
+    if (guideStart) guideStart.addEventListener("click", function () {
+      if (tour.active || driverTourActive()) endTour(); else startTour();
+    });
+    var heroGuide = $("#hero-guide-start");
+    if (heroGuide) heroGuide.addEventListener("click", function () { startTour(); });
+    var quickDemo = $("#quick-demo");
+    if (quickDemo) quickDemo.addEventListener("click", function () { runQuickDemo(); });
+    var guideAction = $("#guide-next-action");
+    if (guideAction) guideAction.addEventListener("click", function () {
+      runGuideAction(guideAction.dataset.guideAction || "");
+    });
+    var tourCard = $("#wb-tour");
+    if (tourCard) {
+      tourCard.addEventListener("click", function (e) {
+        var el = e.target;
+        if (!el || !el.id) return;
+        if (el.id === "wb-tour-next") tourNext();
+        else if (el.id === "wb-tour-prev") tourPrev();
+        else if (el.id === "wb-tour-skip") endTour();
+      });
+    }
+    document.addEventListener("keydown", function (e) {
+      if (!tour.active) return;
+      if (e.key === "Escape") { e.preventDefault(); endTour(); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); tourNext(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); tourPrev(); }
+    });
+    window.addEventListener("resize", function () { if (tour.active) positionTourCard(); });
+    window.addEventListener("scroll", function () { if (tour.active) positionTourCard(); }, { passive: true });
+    window.addEventListener("pagehide", flushDraftSave);
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "hidden") flushDraftSave();
+    });
   }
 
   function boot() {
     bindEvents();
+    pendingHandoff = consumeFastaHandoff();
     document.addEventListener("pvdb:langchange", function () {
       if (!state.schema) return;
       renderToolList();
@@ -2277,12 +4076,16 @@
         loadPublicExample(PUBLIC_EXAMPLES[state.exampleId]);
       }
       updateSubmitButton();
+      updateGuideNext();
+      resetCopySummaryLabel();
+      if (tour.active) renderTourStep();
     });
     loadSchema();
     var params = new URLSearchParams(window.location.search);
     var jobId = params.get("jobID") || params.get("jobid");
     var exampleKey = params.get("example") || "";
     var publicExample = exampleKey && PUBLIC_EXAMPLES[exampleKey] ? PUBLIC_EXAMPLES[exampleKey] : null;
+    var accessionParam = (params.get("accession") || params.get("acc") || "").trim();
     if (jobId && validJobId(jobId)) {
       startResultMode(jobId);
     } else if (publicExample) {
@@ -2305,6 +4108,11 @@
     }
     renderStats(state.validation);
     updateSubmitButton();
+    if (accessionParam) {
+      var accField = $("#platform-accession");
+      if (accField) accField.value = accessionParam;
+      loadPlatformAccession(accessionParam);
+    }
   }
 
   if (document.readyState === "loading") {
@@ -2321,6 +4129,12 @@
     startResultMode: startResultMode,
     loadPublicExample: loadPublicExample,
     resetFromResult: resetFromResult,
-    collectParams: collectParams
+    loadPlatformAccession: loadPlatformAccession,
+    collectParams: collectParams,
+    updateGuideNext: updateGuideNext,
+    saveDraftNow: saveDraftNow,
+    discardDraft: discardDraft,
+    startTour: startTour,
+    endTour: endTour
   };
 })();
