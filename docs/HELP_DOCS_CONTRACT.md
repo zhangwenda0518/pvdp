@@ -63,7 +63,7 @@
 1. **改前快照**（必做）：`python docs/operations/help-normalization-20261230/scripts/snapshot.py`（或在新的 process 目录内执行）
 2. 改 SSOT / 生成器 / 手写页 / 测试（见第 1、2 节）
 3. 重新生成：`python scripts/build_analysis_docs.py`；需要时 `python scripts/build_site_meta.py`、`python scripts/build_static_manifest.py`
-4. 若为**有意的文案/结构修改**：`python scripts/help_docs_snapshot.py --update` 并提交 `data/contracts/help_pages_snapshot.json`
+4. 若为**有意的文案/结构修改**：`python scripts/help_docs_snapshot.py --update` 并提交 `data/contracts/help_pages_snapshot.json`（该路径命中 `.gitignore` 的 `/data/*`，暂存时用 `git add -f data/contracts/help_pages_snapshot.json`）
 5. 跑总闸：`python scripts/check_help_docs.py`（必须全绿）
 6. 提交：只暂存本任务文件（禁止 `git add -A`），生成物与源同提交；`git diff --cached --check`
 7. 部署：`scripts/deploy_help.sh --label <label>`（自动备份→上传→哈希核对→远端重建 manifest→写 DEPLOY_MANIFEST）
@@ -74,8 +74,8 @@
 
 | 位置 | 作用 |
 |---|---|
-| `scripts/check_help_docs.py` | 本地/CI 统一总闸（生成器 --check、公开元数据、MCP 契约、站点质量、契约 pytest、快照测试）；`--list` 查看步骤 |
-| `.github/workflows/help-docs-contract.yml` | CI `docs-contract` job（push/PR 路径过滤 + manual） |
+| `scripts/check_help_docs.py` | 本地/CI 统一总闸（生成器 --check、公开元数据、MCP 契约、站点质量、契约 pytest、快照测试）；`--list` 查看步骤。`public-metadata` 依赖 `src/web/site/downloads/pvdp-mcp.zip` 与 `pvdp-agent-skills.zip` 两个不入库的构建产物：缺任一个时该步记 `SKIP`（不计失败），本地产出客户端包后再跑即真正执行 |
+| `.github/workflows/help-docs-contract.yml` | CI `docs-contract` job（push / pull_request / workflow_dispatch，无路径过滤）；context 名即 `docs-contract`，已在 `main` 分支保护中设为 required status check |
 | `.github/workflows/docs-drift-nightly.yml` | 每晚生成物漂移检测 + 线上帮助页/MCP/OpenAPI 巡检 |
 | `scripts/verify_help_online.py` | 线上校验（manifest 哈希、泄漏扫描、可选 `--expected-dir`、MCP 401、OpenAPI 200） |
 | `scripts/deploy_help.sh` | 带备份/哈希校验/远端 manifest 重建/回滚的生产部署脚本（Git Bash/Linux） |
@@ -88,6 +88,7 @@
 ## 7. 已知注意点
 
 - **并发/脏工作区**：`build_site_meta.py --check`、`build_analysis_docs.py --check` 依赖全站状态（`site-nav.js` 哈希等）。他人未提交的在途改动可能让总闸在本地暂时报红；CI 在干净检出上判定。不要为了让本地变绿而提交他人文件。
+- **旧分支的 CI 会如实报红**：总闸检查的是该提交的**已提交树**。若分支落后于主干（生成页/清单/注册表只在别人未提交的工作区里才是新的），`docs-contract` 会在该分支上失败——这是闸门在报告真实漂移，不是脚本缺陷；把分支同步到一致的树（合并主干/合入在途改动）后重跑即可转绿。
 - **CODEOWNERS**：`.github/CODEOWNERS` 目前指向 `@zhangwenda0518`；迁移到组织时替换为团队 handle，并在分支保护里开启 “Require review from Code Owners”。
-- **Required check**：`docs-contract` 需由仓库管理员在 Settings → Branches/Rulesets 中设为 required status check（仓库内文件无法自行强制）。
+- **Required check**：已在 `zhangwenda0518/pvdp` 的 `main` 分支保护里设置：`required_status_checks.contexts = ["docs-contract"]`、`strict = false`、`enforce_admins = false`、未强制 PR review。它只对**以 `main` 为基线的 PR**生效；`main` 是独立发布线，需先把 `help-docs-contract.yml` 合入 `main`（或在 PR 的 head 分支上保留该 workflow），`docs-contract` 才会有上报。其他分支（如 `fix/web-ai-db-connectivity`）不受 required 约束；新增/迁移组织后由管理员在 Settings → Branches/Rulesets 复核。
 - **例外复核**：每次快照基线更新或季度审计时核对第 3 节例外是否仍需要。
