@@ -649,7 +649,7 @@
       test: /^\/orfann(\/|$)/, tool: 'orfann', toolName: 'ORF & Protein Annotation (ORFANN)',
       toolDescription: 'Plant virus ORF prediction & protein annotation: six-frame ORF finding, local reference annotation (fast/full/plant PVDB protein reference) and evidence tiers E0-E7; results include ORF tables, genome maps and downloadable outputs.',
       method: 'Six-frame ORF prediction with the chosen genetic code, minimum ORF length and start codons, followed by local reference protein annotation (BLAST/DIAMOND-style similarity) and evidence-tier assignment.',
-      headings: ['#result-card h2'],
+      headings: ['#result-card > .inline-result-head h2'],
       result: '#result-card',
       ready: function (heading) {
         var card = document.getElementById('result-card');

@@ -220,27 +220,40 @@ def fallback_summary(req: Dict[str, Any], reason: str = "") -> Dict[str, Any]:
     return out
 
 
-def generate_summary(forwarder: Any, req: Dict[str, Any], *, max_tokens: int = 1400,
+def generate_summary(forwarder: Any, req: Dict[str, Any], *, max_tokens: int = 2400,
                      temperature: float = 0.2) -> Dict[str, Any]:
-    """Call the OpenAI-compatible forwarder and always return a usable summary."""
+    """Call the OpenAI-compatible forwarder and always return a usable summary.
+
+    Reasoning-capable models spend part of ``max_tokens`` on hidden reasoning
+    tokens before the JSON answer starts, so a budget that is fine for a plain
+    chat model can cut the five-section JSON off mid-string and look like
+    ``invalid_llm_json``.  Start from a generous budget and, if the reply still
+    cannot be parsed, retry once with a larger one before falling back.
+    """
     if forwarder is None:
         return fallback_summary(req, "llm_not_configured")
-    payload = {
-        "messages": build_messages(req),
-        "temperature": temperature,
-        "max_tokens": max(512, min(2048, int(max_tokens or 1400))),
-        "stream": False,
-    }
-    try:
-        status, data = forwarder(payload)
-    except Exception as exc:  # network / provider failure
-        return fallback_summary(req, "provider_error:%s" % type(exc).__name__)
-    if int(status or 500) >= 400:
-        return fallback_summary(req, "provider_status:%s" % status)
-    parsed = parse_summary(data, req)
-    if parsed is None:
-        return fallback_summary(req, "invalid_llm_json")
-    return parsed
+    messages = build_messages(req)
+    budget = max(700, min(4096, int(max_tokens or 2400)))
+    last_reason = "invalid_llm_json"
+    for attempt in range(2):
+        payload = {
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": budget,
+            "stream": False,
+        }
+        try:
+            status, data = forwarder(payload)
+        except Exception as exc:  # network / provider failure
+            return fallback_summary(req, "provider_error:%s" % type(exc).__name__)
+        if int(status or 500) >= 400:
+            return fallback_summary(req, "provider_status:%s" % status)
+        parsed = parse_summary(data, req)
+        if parsed is not None:
+            return parsed
+        last_reason = "invalid_llm_json"
+        budget = min(4096, budget + 900)
+    return fallback_summary(req, last_reason)
 
 
 __all__ = [

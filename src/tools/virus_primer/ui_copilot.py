@@ -403,9 +403,9 @@ def register_ui_copilot_routes(
     ai_url = _env("AI_API_URL", DEFAULT_AI_URL)
     ai_model = _env("AI_MODEL", "deepseek-chat") or "deepseek-chat"
     try:
-        max_tokens = max(256, min(4096, int(_env("PVDB_UI_COPILOT_MAX_TOKENS", "2048"))))
+        max_tokens = max(256, min(4096, int(_env("PVDB_UI_COPILOT_MAX_TOKENS", "3072"))))
     except (TypeError, ValueError):
-        max_tokens = 2048
+        max_tokens = 3072
     forwarder = llm_forwarder
     if forwarder is None:
         api_key = _env("AI_API_KEY") or _env("DEEPSEEK_API_KEY")
@@ -558,7 +558,7 @@ def register_ui_copilot_routes(
         started = time.perf_counter()
         summary = _generate_tool_summary(
             forwarder, req,
-            max_tokens=min(1600, int(max_tokens or 1400)),
+            max_tokens=min(2600, int(max_tokens or 2400)),
         )
         duration_ms = round((time.perf_counter() - started) * 1000.0, 1)
         _audit("tool_ai_summary", owner, tool=req.get("tool"),

@@ -1569,7 +1569,7 @@ BASE_TEMPLATE = '''<!DOCTYPE html>
     {% block scripts %}{% endblock %}
     <!-- AI Chat -->
     <script src="/lib/ai-assistant.js?v=11" data-context="primers" defer></script>
-    <script src="/lib/tool-ai-summary.js?v=c78d18c0f381"></script>
+    <script src="/lib/tool-ai-summary.js?v=e1ca020482a6"></script>
 </body>
 </html>
 '''

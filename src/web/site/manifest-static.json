@@ -1,7 +1,7 @@
 {
   "schema": "pvdb-static-manifest/1",
-  "version": "202612300122",
-  "buildTime": "2026-12-30T16:38:10Z",
+  "version": "202612310217",
+  "buildTime": "2026-12-30T18:17:15Z",
   "roots": [
     "/lib",
     "/analyze",
@@ -20,7 +20,7 @@
     "/data/browser_tool_runners.json"
   ],
   "file_count": 430,
-  "total_bytes": 33206245,
+  "total_bytes": 33206267,
   "files": [
     {
       "path": "/404.html",
@@ -75,7 +75,7 @@
     {
       "path": "/analyze/index.html",
       "size": 42498,
-      "sha256": "508ea5ab281e8db7f433acd2be53964ade44687ef11f91b364a621cc2d0bb438"
+      "sha256": "66ab411ab3381bf1d5b36a8f94eca05edd23a2164d4ab97bdcde1d5197f2b642"
     },
     {
       "path": "/api-demo.html",
@@ -1844,8 +1844,8 @@
     },
     {
       "path": "/lib/tool-ai-summary.js",
-      "size": 47583,
-      "sha256": "c78d18c0f3811bbb9f7ab0807fe764bb7d7566ba65b56e23f6067a3f4d5a84e6"
+      "size": 47605,
+      "sha256": "e1ca020482a6ea0caa74b16f16a11d96efeb2c3bb639581454e004c2d0a3c1e8"
     },
     {
       "path": "/lib/tool-progress.js",

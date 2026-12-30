@@ -85,6 +85,28 @@ def test_generate_summary_falls_back_on_bad_json_or_provider_error():
     assert tas.generate_summary(None, tas.normalize_request(_req()))["generated_by"] == "deterministic_fallback"
 
 
+def test_generate_summary_retries_truncated_reply_with_larger_budget():
+    """A reply cut off by max_tokens (e.g. reasoning models) is retried once."""
+    budgets = []
+
+    def forwarder(payload):
+        budgets.append(payload["max_tokens"])
+        if len(budgets) == 1:
+            # truncated JSON exactly as produced when finish_reason == "length"
+            return 200, {"choices": [{"finish_reason": "length", "message": {"content":
+                '{"background": "b", "input": "i", "method": "m", "output": "o", "discu'}}]}
+        content = json.dumps({
+            "background": "Background text", "input": "Input text", "method": "Method text",
+            "output": "Output text", "discussion": "Discussion text",
+        })
+        return 200, {"choices": [{"finish_reason": "stop", "message": {"content": content}}]}
+
+    out = tas.generate_summary(forwarder, tas.normalize_request(_req()))
+    assert out["generated_by"] == "llm"
+    assert all(out[k] for k in tas.SUMMARY_FIELDS)
+    assert len(budgets) == 2 and budgets[1] > budgets[0]
+
+
 def test_http_endpoint_registered_under_api_tools_not_agent():
     try:
         import ui_copilot  # noqa: E402
