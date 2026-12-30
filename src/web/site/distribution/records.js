@@ -1,7 +1,7 @@
 (()=>{
 'use strict';
 let dispose;
-function mount(root,slug){
+function mount(root,slug,profile){
 if(dispose)dispose();
 const events=new AbortController();
 const $=id=>root.querySelector('#'+id),L=(en,zh)=>window.PVDB_i18n?.lang()==='zh'?zh:en;
@@ -10,6 +10,11 @@ function el(tag,parent,text){const e=document.createElement(tag);if(text!=null)e
 const colors=['#167568','#b76c18','#306fab'],palette=['#d7e2e8','#b1dfcf','#72c1a9','#27947f','#12584d'];
 const q=$('query'),options=$('options'),pick=$('year'),series=$('series');
 let db,index,current,rows,years,selection,timer,results=[],cursor=0,zoom=1,cx=500,cy=195.5,drag,shapes=[],mapped=new Set(),labels,unit;
+let overlays=new Map(),regByRegion=new Map(),regSummary=null,isoNames={},showReg=true;
+const REG_KINDS={quarantine:'q',regulated:'r',rnqp:'r',non_quarantine_regulated:'r',official_control:'r',eradicated:'r'};
+const EU_MEMBERS='AUT,BEL,BGR,HRV,CYP,CZE,DNK,EST,FIN,FRA,DEU,GRC,HUN,IRL,ITA,LVA,LTU,LUX,MLT,NLD,POL,PRT,ROU,SVK,SVN,ESP,SWE'.split(',');
+function regKind(row){return REG_KINDS[String(row&&row.status_group||'').toLowerCase()]||''}
+function isRegRow(row){return !!row&&row.coverage!=='benchmark_only'&&String(row.jurisdiction_id||'').toUpperCase()!=='QPD'&&!!regKind(row)}
 const normalize=s=>String(s||'').toLowerCase().trim().replace(/[\s_-]+/g,' ');
 function close(){options.hidden=true;q.setAttribute('aria-expanded','false');q.removeAttribute('aria-activedescendant')}
 function highlight(i){if(!results.length)return;cursor=(i+results.length)%results.length;Array.from(options.children).forEach((e,j)=>e.setAttribute('aria-selected',j===cursor));q.setAttribute('aria-activedescendant','opt'+cursor);options.children[cursor].scrollIntoView({block:'nearest'})}
@@ -33,6 +38,8 @@ function language(){
 }
 const ns='http://www.w3.org/2000/svg';function sv(parent,tag,attrs,text){const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(text!=null)n.textContent=text;parent.append(n);return n}
 const canvas=sv($('map'),'svg',{viewBox:'0 8 1000 375',role:'img','aria-label':'Full Info'}),tip=el('output',$('map'));tip.hidden=true;
+const defs=sv(canvas,'defs',{});
+for(const [id,color] of [['regHatchQ','#a51c12'],['regHatchR','#b06a12']]){const p=sv(defs,'pattern',{id,width:8,height:8,patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'});sv(p,'line',{x1:0,y1:0,x2:0,y2:8,stroke:color,'stroke-width':1.8,'stroke-opacity':.5})}
 function view(){let w=1000/zoom,h=375/zoom;cx=Math.min(1000-w/2,Math.max(w/2,cx));cy=Math.min(383-h/2,Math.max(8+h/2,cy));canvas.setAttribute('viewBox',[cx-w/2,cy-h/2,w,h].join(' '))}
 $('plus').onclick=()=>{zoom=Math.min(8,zoom*1.5);view()};$('minus').onclick=()=>{zoom=Math.max(1,zoom/1.5);view()};$('home').onclick=()=>{zoom=1;view()};
 canvas.onpointerdown=e=>{drag=[cx,cy,e.clientX,e.clientY,e.target.dataset.region];canvas.setPointerCapture(e.pointerId)};canvas.onlostpointercapture=()=>drag=null;
@@ -40,9 +47,18 @@ canvas.onpointermove=e=>{if(!drag)return;const f=1000/canvas.clientWidth/zoom;cx
 canvas.onpointerup=e=>{
  if(drag?.[4]&&Math.hypot(e.clientX-drag[2],e.clientY-drag[3])<5)focusRegion(drag[4]);
 };
+function regionTip(name){const n=selection&&selection.geo.get(name);let out=name+' · '+(n||L('No matching records','未匹配记录'));if(showReg&&regByRegion.has(name))out+=' · '+regDetail(name);return out}
+function regDetail(name){
+ const rec=regByRegion.get(name);if(!rec)return '';
+ const parts=[];
+ for(const r of rec.rows){const raw=String(r.status_raw||r.status_group||'').trim();if(!raw)continue;const s=(r.viaEu?'EU: ':'')+raw;if(!parts.includes(s))parts.push(s)}
+ const head=rec.level==='q'?L('Quarantine','检疫'):L('Regulated','管制');
+ return head+(parts.length?' · '+parts.slice(0,3).join('; ')+(parts.length>3?' …':''):'');
+}
 function geography(){for(const [name,d] of db.paths){const path=sv(canvas,'path',{d,stroke:'white','stroke-width':.5});shapes.push([name,path]);if(!name)continue;mapped.add(name);path.dataset.region=name;
+ const ov=sv(canvas,'path',{d,fill:'none','pointer-events':'none','aria-hidden':'true'});ov.style.display='none';overlays.set(name,ov);
  path.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();focusRegion(name)}};
- path.onpointerenter=path.onfocus=()=>{tip.hidden=false;tip.textContent=name+' · '+(selection.geo.get(name)||L('No matching records','未匹配记录'))}}}
+ path.onpointerenter=path.onfocus=()=>{tip.hidden=false;tip.textContent=regionTip(name)}}}
 function measure(entries){let geo=new Map(),notices=Object.create(null),counts=[0,0,0],dated=0,both=0,hosts=0;
  for(const [y,v] of entries){const n=sum(v[0]);counts[0]+=n;counts[1]+=sum(v[1]);for(const [id,x] of Object.entries(v[1]))notices[id]=(notices[id]||0)+x;counts[2]+=sum(v[3]);hosts+=sum(v[2]);if(y!=='0'){dated+=n;both+=n-(v[0]['?']||0)}for(const [k,x] of Object.entries(v[0]))geo.set(k,(geo.get(k)||0)+x)}
  const located=counts[0]-(geo.get('?')||0),drawn=[...geo].reduce((n,[k,x])=>n+(mapped.has(k)?x:0),0);return {geo,notices,counts,dated,both,hosts,located,drawn}}
@@ -72,6 +88,61 @@ const variants=new Map(Object.entries({
  STP:'Sao Tome and Principe',SYR:'Syrian Arab Republic',TWN:'Taiwan, Province of China',TZA:'Tanzania, United Republic of',
  TUR:'Türkiye',VEN:'Venezuela, Bolivarian Republic of',VNM:'Viet Nam'
 }));
+function buildRegions(namesDoc){
+ isoNames=(namesDoc&&namesDoc.names)||{};
+ regByRegion=new Map();regSummary=null;
+ const rows=(profile&&profile.regulations&&profile.regulations.rows)||[];
+ const valid=rows.filter(isRegRow);
+ if(!valid.length)return;
+ const known={q:new Set(),r:new Set()};let hasEu=false;
+ const add=(region,row,viaEu)=>{
+  const kind=regKind(row);if(!kind)return;
+  let rec=regByRegion.get(region);
+  if(!rec){rec={level:kind,rows:[]};regByRegion.set(region,rec)}
+  if(kind==='q')rec.level='q';
+  rec.rows.push({...row,viaEu:!!viaEu});
+ };
+ for(const row of valid){
+  const kind=regKind(row);if(!kind)continue;
+  const key=String(row.jurisdiction_id||row.iso3||row.jurisdiction||'').trim();
+  if(key)known[kind].add(key);
+  const isEu=String(row.jurisdiction_id||'').toUpperCase()==='EU'||String(row.iso3||'').toUpperCase()==='EU'||/^european union$/i.test(String(row.jurisdiction||'').trim());
+  if(isEu){
+   hasEu=true;
+   for(const iso of EU_MEMBERS){const nm=isoNames[iso];if(nm&&mapped.has(nm))add(nm,row,true)}
+   continue;
+  }
+  const j=String(row.jurisdiction||'').trim();let target=(j&&mapped.has(j))?j:'';
+  if(!target){const iso=String(row.iso3||row.jurisdiction_id||'').trim().toUpperCase();const nm=isoNames[iso];if(nm&&mapped.has(nm))target=nm}
+  if(target)add(target,row,false);
+ }
+ regSummary={rows:valid.length,quarantine:known.q.size,regulated:known.r.size,eu:hasEu,regions:regByRegion.size};
+ if(regByRegion.size&&$('methods'))el('p',$('methods'),L('Quarantine / regulatory hatching comes from the PVDP regulatory registry (national lists plus EU-wide listings applied to member states). It is legal status, not a collection record.','检疫/监管斜线来自 PVDP 法规注册表（各国名录及展开到成员国的 EU 名录），表示法规状态，不是采集记录。'));
+}
+function updateRegToggle(btn){if(!btn)return;btn.setAttribute('aria-pressed',String(showReg));btn.textContent=showReg?L('Hide overlay','隐藏标记'):L('Show overlay','显示标记')}
+function updateRegLegend(){root.querySelectorAll('#legend [data-reg-key]').forEach(e=>{e.hidden=!showReg})}
+function buildLegend(){
+ $('legend').replaceChildren();
+ [L('No record / unmatched','无记录或未匹配'),...bins()].forEach((s,i)=>{const item=el('span',$('legend'));el('i',item).style.background=palette[i];item.append(s)});
+ if(!regByRegion.size)return;
+ const kinds=new Set();for(const r of regByRegion.values())kinds.add(r.level==='q'?'q':'r');
+ if(kinds.has('q')){const item=el('span',$('legend'));item.dataset.regKey='q';item.hidden=!showReg;const sw=el('i',item);sw.className='hatch q';item.append(L('Quarantine listing','检疫名录'))}
+ if(kinds.has('r')){const item=el('span',$('legend'));item.dataset.regKey='r';item.hidden=!showReg;const sw=el('i',item);sw.className='hatch r';item.append(L('Other regulation','其他监管'))}
+}
+function renderRegSummary(){
+ const box=$('regSummary');if(!box)return;
+ box.replaceChildren();
+ if(!regSummary||!regSummary.rows||!regSummary.regions){box.hidden=true;return}
+ box.hidden=false;
+ for(const [lab,n,cls] of [[L('Quarantine','检疫'),regSummary.quarantine,'q'],[L('Other regulation','其他监管'),regSummary.regulated,'r']]){
+  if(!n)continue;const chip=el('span',box);chip.className='reg-chip '+cls;el('i',chip);chip.append(lab+' · '+fmt(n)+(n===1?L(' jurisdiction',' 个辖区'):L(' jurisdictions',' 个辖区')));
+ }
+ const note=el('span',box);note.className='reg-note';
+ note.textContent=L('PVDP official listing, not collection records.','PVDP 法规注册表官方名录，不是采集记录。')+(regSummary.eu?L(' EU listing applied to member states.','EU 名录已展开至成员国。'):'');
+ if(slug){const a=el('a',box,L('Regulation records →','查看监管记录 →'));a.href='/viruspage/regulation.html?v='+encodeURIComponent(slug)+'#regulations'}
+ const btn=el('button',box);btn.type='button';btn.id='regToggle';btn.className='reg-toggle';btn.setAttribute('aria-controls','map');btn.onclick=()=>{showReg=!showReg;tip.hidden=true;updateRegToggle(btn);updateRegLegend();paint()};
+ updateRegToggle(btn);
+}
 function focusRegion(name){
  stop();country=name;series.value='0';trend();paint();
  $('map-view').scrollIntoView({block:'start'});
@@ -131,11 +202,14 @@ function paint(){const y=pick.value;selection=measure(Object.entries(rows).filte
  if(!slug)$('profile').href='/viruspage/?v='+encodeURIComponent(current.s)+(y==='all'?'':'&year='+y)+'#history';
  $('sources').replaceChildren();
  labels.forEach((s,i)=>{const box=el('div',$('sources'),s);box.style.setProperty('--ink',colors[i]);el('b',box,!selection.counts[i]?'—':fmt(selection.counts[i]));el('small',box,unit[i]+' · '+pick.selectedOptions[0].text)});
- for(const [name,path] of shapes){const n=selection.geo.get(name);path.setAttribute('fill',shade(n));path.classList.toggle('selected',!!country&&name===country);if(n){path.setAttribute('tabindex','0');path.setAttribute('aria-label',name+' '+n)}else{path.removeAttribute('tabindex');path.removeAttribute('aria-label')}}
+ for(const [name,path] of shapes){const n=selection.geo.get(name),rec=showReg?regByRegion.get(name):null;path.setAttribute('fill',shade(n));path.setAttribute('stroke',rec?(rec.level==='q'?'#a51c12':'#b06a12'):'white');path.setAttribute('stroke-width',rec?1:.5);path.classList.toggle('selected',!!country&&name===country);
+  const ov=overlays.get(name);if(ov){ov.style.display=rec?'':'none';if(rec)ov.setAttribute('fill',rec.level==='q'?'url(#regHatchQ)':'url(#regHatchR)')}
+  if(n||rec){path.setAttribute('tabindex','0');path.setAttribute('aria-label',regionTip(name))}else{path.removeAttribute('tabindex');path.removeAttribute('aria-label')}}
  $('caption').textContent=(selection.counts[0]?L('Mapped / total accessions: ','上图 / 全部登录号：')+fmt(selection.drawn)+' / '+fmt(selection.counts[0])+L(' · Unknown or unmatched: ',' · 未定位或未匹配：')+fmt(selection.counts[0]-selection.drawn):L('No matching Full Info records for this selection.','当前范围没有匹配的 Full Info 记录。'))+L(' · A dash indicates no matching records, not absence.',' · 破折号表示没有匹配记录，不代表不存在。');
  rankings();
  const sources=Object.entries(selection.notices);
  if(sources.length)$('caption').append(L(' · Notice sources: ',' · 通报来源：')+sources.map(([id,n])=>id.toUpperCase()+' '+n).join(' / '));
+ if(showReg&&regByRegion.size)$('caption').append(L(' · Hatching marks official quarantine/regulatory listings, not collection records.',' · 斜线表示官方检疫/监管名录，不是采集记录。'));
  for(const id of ['svg','png'])$(id).disabled=!selection.drawn;
  for(const btn of $('trend').children){const on=btn.dataset.year===y;btn.setAttribute('aria-pressed',on);if(on){const cr=$('trend').getBoundingClientRect(),br=btn.getBoundingClientRect();if(br.right>cr.right||br.left<cr.left)$('trend').scrollLeft+=br.left-cr.left-cr.width/2}}
 }
@@ -147,7 +221,7 @@ function choose(x,y='all'){
  current=x;rows=x===overview?combined():db.profiles[x.s]||{};years=Object.keys(rows).filter(y=>y!=='0').sort((a,b)=>a-b);$('status').hidden=true;$('content').hidden=false;
  if(!slug)$('species').textContent=(x.s==='partitiviridae'?L('Partitiviridae · family','Partitiviridae · 科级汇总'):x.n+(x.n!==x.i?' · '+x.i:''));
  if(!slug)$('profile').textContent=L('View virus profile →','查看病毒全档 →');
- $('legend').replaceChildren();[L('No record / unmatched','无记录或未匹配'),...bins()].forEach((s,i)=>{const item=el('span',$('legend'));el('i',item).style.background=palette[i];item.append(s)});
+ buildLegend();renderRegSummary();
  const global=x===overview;
  if(!slug){
  $('profile').hidden=global;$('allProfiles').hidden=global;
@@ -164,22 +238,29 @@ function choose(x,y='all'){
 function figure(){const year=pick.value==='all'?'All years':pick.value==='0'?'Undated':pick.value;
  const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 1080 595');svg.setAttribute('width','1080');svg.setAttribute('height','595');svg.setAttribute('font-family','Arial, sans-serif');
  const text=(x,y,s,size,weight=400)=>sv(svg,'text',{x,y,'font-size':size,fill:'#192f40','font-weight':weight},s);
+ const defs=sv(svg,'defs',{});
+ for(const [id,color] of [['regHatchQ','#a51c12'],['regHatchR','#b06a12']]){const p=sv(defs,'pattern',{id,width:8,height:8,patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'});sv(p,'line',{x1:0,y1:0,x2:0,y2:8,stroke:color,'stroke-width':1.8,'stroke-opacity':.5})}
  sv(svg,'rect',{width:1080,height:595,fill:'white'});const title=text(40,39,current.s==='partitiviridae'?'Partitiviridae (family)':current.i,24,700);if(current.i.length>65){title.setAttribute('textLength','980');title.setAttribute('lengthAdjust','spacingAndGlyphs')}
  text(40,67,'Historical collection records | '+year+' | Full Info accessions by country or region',16);
  sv(svg,'rect',{x:40,y:85,width:1000,height:375,fill:'#edf5fa'});const group=sv(svg,'g',{transform:'translate(40 77)'});
- for(const [name,d] of db.paths)sv(group,'path',{d,fill:shade(selection.geo.get(name)),stroke:'#fff','stroke-width':.5});
- ['No record / unmatched',...bins()].forEach((label,i)=>{const x=[40,312,438,570,728][i];sv(svg,'rect',{x,y:478,width:23,height:15,fill:palette[i]});text(x+33,492,label,15)});
- text(40,529,'Mapped: '+fmt(selection.drawn)+' of '+fmt(selection.counts[0])+' accessions. Unknown or unmatched locations: '+fmt(selection.counts[0]-selection.drawn)+'.',15);
- text(40,554,'Counts reflect sampling and reporting, not prevalence. No record does not imply absence.',14);
- text(40,577,'Source: PVDP | Full Info | pvdp.cn/full/geography.html | Exported '+new Date().toISOString().slice(0,10),13);
+ for(const [name,d] of db.paths){const rec=showReg?regByRegion.get(name):null;sv(group,'path',{d,fill:shade(selection.geo.get(name)),stroke:rec?(rec.level==='q'?'#a51c12':'#b06a12'):'#fff','stroke-width':rec?1:.5});if(rec)sv(group,'path',{d,fill:rec.level==='q'?'url(#regHatchQ)':'url(#regHatchR)','pointer-events':'none'})}
+ ['No record / unmatched',...bins()].forEach((label,i)=>{const x=[40,312,438,570,728][i];sv(svg,'rect',{x,y:474,width:23,height:15,fill:palette[i]});text(x+33,487,label,15)});
+ if(showReg&&regByRegion.size){
+  const hasQ=[...regByRegion.values()].some(r=>r.level==='q'),hasR=[...regByRegion.values()].some(r=>r.level==='r');let x=40;
+  if(hasQ){sv(svg,'rect',{x,y:495,width:18,height:13,fill:'url(#regHatchQ)',stroke:'#a51c12','stroke-width':.5});text(x+24,506,'Quarantine listing',14);x+=180}
+  if(hasR){sv(svg,'rect',{x,y:495,width:18,height:13,fill:'url(#regHatchR)',stroke:'#b06a12','stroke-width':.5});text(x+24,506,'Other regulation',14)}
+ }
+ text(40,535,'Mapped: '+fmt(selection.drawn)+' of '+fmt(selection.counts[0])+' accessions. Unknown or unmatched locations: '+fmt(selection.counts[0]-selection.drawn)+'.',15);
+ text(40,558,'Counts reflect sampling and reporting, not prevalence; no record does not imply absence.'+(showReg&&regByRegion.size?' Hatching = official listing.':''),14);
+ text(40,581,'Source: PVDP | Full Info | pvdp.cn/full/geography.html | Exported '+new Date().toISOString().slice(0,10),13);
  return new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml;charset=utf-8'})}
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
 $('svg').onclick=()=>{stop();download(figure(),current.s+'-'+pick.value+'.svg')};
 $('png').onclick=async()=>{stop();const url=URL.createObjectURL(figure()),img=new Image(),name=current.s+'-'+pick.value+'.png';try{img.src=url;await img.decode();const c=document.createElement('canvas');c.width=4320;c.height=2380;c.getContext('2d').drawImage(img,0,0,c.width,c.height);c.toBlob(blob=>download(blob,name))}finally{URL.revokeObjectURL(url)}};
 async function get(name){const r=await fetch('/data/virus_pages/'+name+'.json');if(!r.ok)throw Error(r.status);return r.json()}
-(async()=>{try{const [catalog,records]=await Promise.all([get('index'),get('history/records')]);
+(async()=>{try{const [catalog,records,countryNames]=await Promise.all([get('index'),get('history/records'),fetch('/data/country_names.json').then(r=>r.ok?r.json():null).catch(()=>null)]);
  if(!root.isConnected)return;
- db=records;index=catalog.entities.map(x=>({...x,keys:[x.s,x.n,x.i,x.z,...(x.a||[])].map(normalize)}));language();geography();const params=new URLSearchParams(location.search),raw=slug||params.get('v')||params.get('q')||'',v=normalize(raw);let x=(!v||v==='all')?overview:index.find(e=>e.s===raw)||index.find(e=>normalize(e.i)===v);
+ db=records;index=catalog.entities.map(x=>({...x,keys:[x.s,x.n,x.i,x.z,...(x.a||[])].map(normalize)}));language();geography();buildRegions(countryNames);const params=new URLSearchParams(location.search),raw=slug||params.get('v')||params.get('q')||'',v=normalize(raw);let x=(!v||v==='all')?overview:index.find(e=>e.s===raw)||index.find(e=>normalize(e.i)===v);
  if(slug&&!x)throw Error('Profile missing from distribution index');
  if(!x&&v){const hits=index.filter(e=>e.keys.includes(v));if(hits.length===1)x=hits[0];else{$('status').textContent=L('Select a matching profile in the search box.','请从搜索结果中选择档案。');q.value=v;q.focus();search();return}}
  country=params.get('country')||'';
