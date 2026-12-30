@@ -12,6 +12,11 @@ Long browser conversations are bounded before they reach the LLM:
   with the newly excluded turns instead of re-summarizing the same older
   messages on every follow-up question; ``summarized_upto`` reports the highest
   message id covered by the new summary so callers can persist a watermark;
+* ``prior_upto`` is that persisted watermark: older messages with ``id <=
+  prior_upto`` are already folded into ``prior_summary`` and are NOT sent to
+  the summarizer again.  Only the newly aged-out messages are summarized and
+  merged with the prior summary (method ``"prior"`` reuses it untouched when
+  nothing new aged out);
 * if the summarizer fails, returns nothing, or returns junk, a deterministic
   fallback extracts lines containing IDs, statuses, paths, URLs and numbers so
   task results are never silently dropped.
@@ -107,6 +112,7 @@ def compress_history(
     llm_summarize: Optional[Callable[[List[Dict[str, str]]], Optional[str]]] = None,
     emit: Optional[Callable[[str, Dict[str, Any]], None]] = None,
     prior_summary: str = "",
+    prior_upto: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Compress history above ``max_chars``.
 
@@ -114,6 +120,9 @@ def compress_history(
     compression runs it is merged with the newly excluded older messages, and
     ``summarized_upto`` is the id of the newest message folded into the summary
     (``None`` when nothing new was summarized or the input carries no ids).
+    ``prior_upto`` is the persisted watermark of ``prior_summary``: messages
+    with an id at or below it are already covered and skipped, so each older
+    turn is summarized once instead of on every later request.
     """
     items = _clean_items(history)
     prior = str(prior_summary or "").strip()
@@ -162,30 +171,53 @@ def compress_history(
     method = "none"
     summarized_upto = None
     if older:
-        summary = ""
-        summary_input: List[Dict[str, Any]] = []
-        if prior:
-            summary_input.append({"role": "assistant",
-                                  "content": "Existing summary of earlier turns:\n" + prior})
-        summary_input.extend(older)
-        if llm_summarize is not None:
-            try:
-                candidate = llm_summarize(summary_input)
-                if isinstance(candidate, str):
-                    candidate = candidate.strip()
-                if candidate and isinstance(candidate, str):
-                    summary = candidate[:summary_cap]
-                    method = "llm"
-            except Exception:
-                summary = ""
-                method = "none"
-        if not summary:
-            budget = max(240, min(summary_cap, int(max_chars * 0.35)))
-            summary = _fallback_summary(summary_input, budget)
-            method = "fallback"
+        watermark = 0
+        try:
+            watermark = max(0, int(prior_upto or 0))
+        except (TypeError, ValueError):
+            watermark = 0
+        if prior and watermark > 0:
+            # Incremental mode: only messages newer than the persisted
+            # watermark need the LLM; already-covered turns stay in prior.
+            fresh = [i for i in older
+                     if not isinstance(i.get("id"), int) or int(i["id"]) > watermark]
+        else:
+            fresh = list(older)
         ids = [i["id"] for i in older if isinstance(i.get("id"), int)]
-        if ids:
-            summarized_upto = max(ids)
+        if older and not fresh and prior:
+            # Everything that aged out is already summarized.
+            summary = prior
+            method = "prior"
+            summarized_upto = max(ids) if ids else watermark
+        else:
+            summary = ""
+            summary_input: List[Dict[str, Any]] = []
+            if prior:
+                summary_input.append({"role": "assistant",
+                                      "content": "Existing summary of earlier turns:\n" + prior})
+            summary_input.extend(fresh)
+            if llm_summarize is not None:
+                try:
+                    candidate = llm_summarize(summary_input)
+                    if isinstance(candidate, str):
+                        candidate = candidate.strip()
+                    if candidate and isinstance(candidate, str):
+                        summary = candidate[:summary_cap]
+                        method = "llm"
+                except Exception:
+                    summary = ""
+                    method = "none"
+            if not summary:
+                budget = max(240, min(summary_cap, int(max_chars * 0.35)))
+                summary = _fallback_summary(summary_input, budget)
+                method = "fallback"
+            fresh_ids = [i["id"] for i in fresh if isinstance(i.get("id"), int)]
+            if fresh_ids:
+                summarized_upto = max(fresh_ids)
+            elif ids:
+                summarized_upto = max(ids)
+            elif watermark:
+                summarized_upto = watermark
     after = len(summary) + sum(len(r["content"]) for r in recent)
     result = {
         "items": _public_items(recent),
