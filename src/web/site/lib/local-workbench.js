@@ -31,14 +31,19 @@
   var TASKS_KEY = 'pvdb_local_tasks_v1';
   var JOBS_KEY = 'pvdb_local_jobs_v1';
   var RESULT_KEY = 'pvdb_local_bridge_result_v1';
+  var HANDOFF_KEY = 'pvdb_local_handoff_v1';
   var CATALOG_URL = '/data/browser_tools.json';
+  // >>> GENERATED TOOL_PATHS
   var TOOL_PATHS = {
     sdt: '/tools/sdt/',
     phylo: '/tools/phylo/',
     consensus: '/tools/wasm-consensus/',
+    virus_extract: '/tools/virus-extract/',
+    virus_assembly: '/tools/virus-assembly/',
     walrus: '/tools/walrus/app/index.html',
     docking: '/docking/wasm/'
   };
+  // <<< GENERATED TOOL_PATHS
   var TASK_SCOPE = 'local-browser';
   var MAX_TASKS = 100;
 
@@ -451,7 +456,8 @@
     if (TOOL_PATHS[tool] == null && tool.length > 40) throw new Error('invalid tool id');
     if (!/^[a-z0-9_-]{2,40}$/.test(tool)) throw new Error('invalid tool id');
     var inputs = normalizeJobInputs(options);
-    if (!inputs.length) throw new Error('at least one text input is required for a local browser job');
+    var reuseFolder = (tool === 'virus_assembly' || tool === 'virus_extract') && options.params && options.params.use_last_folder === true;
+    if (!inputs.length && !reuseFolder) throw new Error('at least one text input is required for a local browser job');
     var stamp = nowIso();
     var job = {
       id: 'local_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8),
@@ -509,7 +515,18 @@
     return true;
   }
   function toolPath(toolId) {
-    return TOOL_PATHS[String(toolId || '').toLowerCase()] || null;
+    var id = String(toolId || '').toLowerCase();
+    var doc = state.catalog;
+    if (doc && Array.isArray(doc.tools)) {
+      for (var i = 0; i < doc.tools.length; i++) {
+        var tool = doc.tools[i];
+        if (tool && tool.id === id) {
+          var target = tool.tool_path || tool.launch_url;
+          if (target) return target;
+        }
+      }
+    }
+    return TOOL_PATHS[id] || null;
   }
   function jobUrl(jobId) {
     return '/local-workbench.html?job=' + encodeURIComponent(jobId) + '&autorun=1';
@@ -529,6 +546,34 @@
   }
   function lastBridgeResult() {
     return lsGet(RESULT_KEY, null);
+  }
+  function setHandoff(handoff) {
+    var record = {
+      schema: 'pvdb-local-handoff/1.0',
+      at: nowIso(),
+      source: handoff && handoff.source || '',
+      tool: handoff && handoff.tool || handoff && handoff.source || '',
+      stage: handoff && handoff.stage || 'full',
+      folder: handoff && handoff.folder || null,
+      params: handoff && handoff.params && typeof handoff.params === 'object' ? clone(handoff.params) : {},
+      files: Array.isArray(handoff && handoff.files) ? handoff.files.slice() : [],
+      outputs: Array.isArray(handoff && handoff.outputs) ? clone(handoff.outputs) : [],
+      assembly: handoff && handoff.assembly || null,
+      viral: handoff && handoff.viral && typeof handoff.viral === 'object' ? clone(handoff.viral) : null,
+      summary: handoff && handoff.summary && typeof handoff.summary === 'object' ? clone(handoff.summary) : null,
+      task_id: handoff && handoff.task_id || null
+    };
+    lsSet(HANDOFF_KEY, record);
+    emit('handoff', record);
+    return record;
+  }
+  function getHandoff() {
+    return lsGet(HANDOFF_KEY, null);
+  }
+  function clearHandoff() {
+    try { global.localStorage.removeItem(HANDOFF_KEY); } catch (e) { /* ignore */ }
+    emit('handoff', null);
+    return true;
   }
 
   function touchTask(task) {
@@ -770,6 +815,9 @@
     jobUrl: jobUrl,
     recordBridgeResult: recordBridgeResult,
     lastBridgeResult: lastBridgeResult,
+    setHandoff: setHandoff,
+    getHandoff: getHandoff,
+    clearHandoff: clearHandoff,
     storageEstimate: storageEstimate,
     on: on,
     off: off
