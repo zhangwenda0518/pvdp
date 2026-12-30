@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Iterable, List, Optional
 
-EXTERNAL_PREFIXES = ("pubmed_", "openalex_", "crossref_", "europepmc_", "arxiv_", "ols_")
+EXTERNAL_PREFIXES = ("pubmed_", "openalex_", "crossref_", "europepmc_", "arxiv_", "ols_", "ictv_ontology_")
 LOCAL_LITERATURE_PREFIXES = ("literature.",)
 MAX_CITATIONS = 40
 MAX_FRESH_PER_CALL = 12
