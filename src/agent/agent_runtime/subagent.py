@@ -362,6 +362,14 @@ def _attach_parallel_research_tool(registry: ToolRegistry, llm: Any, *,
         focus = str((args or {}).get("focus") or "").strip()
         prompt = query + (("\nFocus: " + focus) if focus else "")
         extra = ctx.extra if isinstance(getattr(ctx, "extra", None), dict) else {}
+        workflow = str((args or {}).get("workflow") or "roles").strip().lower()
+        perspectives = (args or {}).get("perspectives")
+        if workflow == "multi_perspective" or perspectives:
+            from .research_workflow import run_multi_perspective_research
+            return run_multi_perspective_research(
+                prompt, llm=llm, registry=registry, perspectives=perspectives,
+                allowed_tools=allowed_tools, token_id=token_id, snapshot=snapshot,
+                deadline=extra.get("deadline"), cancel_event=extra.get("cancel_event"))
         return run_parallel_research(
             prompt, llm=llm, registry=registry, roles=args.get("roles"),
             allowed_tools=allowed_tools, token_id=token_id, snapshot=snapshot,
@@ -373,8 +381,10 @@ def _attach_parallel_research_tool(registry: ToolRegistry, llm: Any, *,
         description=(
             "Run read-only role subagents (literature_review, data_analysis, sequence_analysis) "
             "IN PARALLEL on one question, then aggregate their answers, citations and verification. "
-            "Use once for complex multi-hop questions that need both database counts and literature/"
-            "knowledge evidence, instead of calling individual subagent tools sequentially."),
+            "For broad or cross-disciplinary questions, set workflow='multi_perspective' (or pass "
+            "perspectives) to run the multi-perspective scientific workflow across taxonomy/evolution, "
+            "hosts/vectors, molecular/structures, diagnostics/primers, literature evidence and "
+            "data-quality/gaps, returning a perspective matrix and synthesis."),
         input_schema={
             "type": "object",
             "properties": {
@@ -384,6 +394,14 @@ def _attach_parallel_research_tool(registry: ToolRegistry, llm: Any, *,
                                     "enum": ["literature_review", "data_analysis", "sequence_analysis"]},
                           "description": "Optional subset of roles; defaults to all three."},
                 "focus": {"type": "string", "description": "Optional emphasis or constraints."},
+                "workflow": {"type": "string", "enum": ["roles", "multi_perspective"],
+                             "description": "roles (default) or multi_perspective scientific workflow."},
+                "perspectives": {"type": "array", "maxItems": 6,
+                                 "items": {"type": "string",
+                                           "enum": ["taxonomy_evolution", "hosts_vectors",
+                                                    "molecular_structures", "diagnostics_primers",
+                                                    "literature_evidence", "data_quality_gaps"]},
+                                 "description": "Optional subset of scientific perspectives."},
             },
             "required": ["query"],
             "additionalProperties": False,
