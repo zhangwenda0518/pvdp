@@ -540,6 +540,8 @@ class TaskService:
             "depends_on": list(task.get("depends_on") or []),
             "claimed_by": task.get("claimed_by") or "",
             "claimed_at": task.get("claimed_at") or None,
+            "attempts": int(task.get("attempts") or 0),
+            "next_run_at": task.get("next_run_at") or "",
         }
         if task.get("depends_on"):
             try:
