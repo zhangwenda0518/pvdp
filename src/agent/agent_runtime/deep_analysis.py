@@ -45,7 +45,6 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .agent_loop import AgentLoop, LLMError
-from .result_summary import summarize_analysis_result, summarize_tool_steps
 from . import query_cache
 from .citations import MARKER_RE, strip_code_spans
 from .verification import describe_evidence_scope, verify_answer
@@ -1236,7 +1235,6 @@ def run_deep_analysis(question: str, *, llm: Any, registry: Any,
                       cancel_event: Optional[Any] = None,
                       trace_id: str = "",
                       lazy_tools: bool = False,
-                      include_ai_summary: bool = False,
                       checkpoint: Optional[Dict[str, Any]] = None,
                       checkpoint_saver: Optional[Callable[[Dict[str, Any]], Any]] = None
                       ) -> Dict[str, Any]:
@@ -1668,30 +1666,4 @@ def run_deep_analysis(question: str, *, llm: Any, registry: Any,
         out["answer_status"] = "warning"
     else:
         out["answer_status"] = "unverified"
-    if include_ai_summary and out.get("answer"):
-        summary_observed = list(research_observed) + [{
-            "tool": "deep_analysis_sandbox",
-            "payload": {"data": result_obj} if result_obj is not None else {},
-            "text": json.dumps(result_obj or {}, ensure_ascii=False, default=str),
-            "is_error": not bool(exec_result.get("ok")),
-        }]
-        try:
-            out["ai_summary"] = summarize_analysis_result(
-                llm,
-                question=question,
-                answer=str(out.get("answer") or ""),
-                steps=steps,
-                observed=summary_observed,
-                source_merges=(),
-            )
-        except Exception:
-            out["ai_summary"] = None
-        try:
-            tool_summaries = summarize_tool_steps(
-                llm, question=question, steps=steps, observed=summary_observed)
-            for _step, _summary in zip(steps, tool_summaries):
-                if isinstance(_step, dict) and isinstance(_summary, dict):
-                    _step["tool_summary"] = _summary
-        except Exception:
-            pass
     return out

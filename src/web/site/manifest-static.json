@@ -1,7 +1,7 @@
 {
   "schema": "pvdb-static-manifest/1",
-  "version": "202612300115",
-  "buildTime": "2026-12-30T15:47:00Z",
+  "version": "202612300122",
+  "buildTime": "2026-12-30T16:38:10Z",
   "roots": [
     "/lib",
     "/analyze",
@@ -19,8 +19,8 @@
     "/data/browser_tools.json",
     "/data/browser_tool_runners.json"
   ],
-  "file_count": 429,
-  "total_bytes": 33164456,
+  "file_count": 430,
+  "total_bytes": 33206245,
   "files": [
     {
       "path": "/404.html",
@@ -34,13 +34,13 @@
     },
     {
       "path": "/agent/agent.css",
-      "size": 136044,
-      "sha256": "5fb2657a3bfc33881a8eed2735fc61e82e0f1a4d71ade2f5f81abe6448001727"
+      "size": 134320,
+      "sha256": "2f76233b0ac9ad5699339e942b01edee19ae8b0f9e685dff107bf7232f72f0e9"
     },
     {
       "path": "/agent/agent.js",
-      "size": 742230,
-      "sha256": "d0db01abff254928677f014283f3e068ac9c9b900dee8b3b804cbcf1b2d2b8ca"
+      "size": 738097,
+      "sha256": "54e60564e7060bb978bfcf097dac86350c31da30abadf444a5badb54de0eca59"
     },
     {
       "path": "/agent/field-notes.json",
@@ -50,7 +50,7 @@
     {
       "path": "/agent/index.html",
       "size": 52146,
-      "sha256": "5ce1e0d5cbac117e5b2f7dfc34d99b46fe9c2ae052bb051e6e1dc2f41443ae93"
+      "sha256": "39c4cb8aebe13ebbc17765af02e285431e9f65081e347ff183bda571df31044f"
     },
     {
       "path": "/agent/visual-desk.css",
@@ -74,8 +74,8 @@
     },
     {
       "path": "/analyze/index.html",
-      "size": 42435,
-      "sha256": "c36e7811bb26bd989f99e5e020c7e58fea6bc1debfaa33bc9a8af384660313eb"
+      "size": 42498,
+      "sha256": "508ea5ab281e8db7f433acd2be53964ade44687ef11f91b364a621cc2d0bb438"
     },
     {
       "path": "/api-demo.html",
@@ -1841,6 +1841,11 @@
       "path": "/lib/tool-adapters/walrus.js",
       "size": 4426,
       "sha256": "4bc80fddc0702ab312a914a178408ea1a9a914b596edd031ea40fc78a55a2cd7"
+    },
+    {
+      "path": "/lib/tool-ai-summary.js",
+      "size": 47583,
+      "sha256": "c78d18c0f3811bbb9f7ab0807fe764bb7d7566ba65b56e23f6067a3f4d5a84e6"
     },
     {
       "path": "/lib/tool-progress.js",

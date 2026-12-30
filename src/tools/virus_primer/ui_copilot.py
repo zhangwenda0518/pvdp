@@ -39,10 +39,18 @@ _MODULE_DIR = Path(__file__).resolve().parent
 _TOOLS_DIR = _MODULE_DIR.parent.parent.parent / "src/web/tools"
 if _TOOLS_DIR.is_dir() and str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
+if str(_MODULE_DIR) not in sys.path:
+    sys.path.insert(0, str(_MODULE_DIR))
 try:
     import pvdb_sso as _pvdb_sso  # type: ignore
 except Exception:  # pragma: no cover
     _pvdb_sso = None
+try:
+    from tool_ai_summary import generate_summary as _generate_tool_summary
+    from tool_ai_summary import normalize_request as _normalize_tool_summary_request
+except Exception:  # pragma: no cover
+    _generate_tool_summary = None
+    _normalize_tool_summary_request = None
 
 ALLOWED_ACTIONS = {
     "click_element_by_index",
@@ -525,6 +533,41 @@ def register_ui_copilot_routes(
         resp = jsonify(data)
         return _attach_guest(resp, new_guest)
 
+    def tool_ai_summary_endpoint():
+        """Summarise one analysis-tool result (POST /api/tools/ai-summary).
+
+        This is deliberately independent from the chat agent: the browser
+        posts the result currently shown by an analysis tool and gets back the
+        five-section summary (background/input/method/output/discussion).
+        """
+        owner, new_guest = _turn_owner()
+        if _normalize_tool_summary_request is None or _generate_tool_summary is None:
+            resp = jsonify({"ok": False, "error": "tool summary module is not available"})
+            resp.status_code = 503
+            return _attach_guest(resp, new_guest)
+        retry_after = _check_rate_limit(owner)
+        if retry_after is not None:
+            resp, status = _openai_error("rate limit exceeded", 429, "rate_limit_exceeded")
+            resp.headers["Retry-After"] = str(retry_after)
+            return _attach_guest(resp, new_guest), status
+        body = request.get_json(silent=True)
+        try:
+            req = _normalize_tool_summary_request(body)
+        except ValueError as exc:
+            return _openai_error(str(exc), 400, "invalid_request_error")
+        started = time.perf_counter()
+        summary = _generate_tool_summary(
+            forwarder, req,
+            max_tokens=min(1600, int(max_tokens or 1400)),
+        )
+        duration_ms = round((time.perf_counter() - started) * 1000.0, 1)
+        _audit("tool_ai_summary", owner, tool=req.get("tool"),
+               generated_by=summary.get("generated_by"), duration_ms=duration_ms,
+               result_chars=len(req.get("result_text") or ""))
+        resp = jsonify({"ok": True, "tool": req.get("tool"),
+                        "summary": summary, "duration_ms": duration_ms})
+        return _attach_guest(resp, new_guest)
+
     def confirm_request_endpoint():
         owner, new_guest = _turn_owner()
         body = request.get_json(silent=True)
@@ -582,6 +625,8 @@ def register_ui_copilot_routes(
                      health_endpoint, methods=["GET"])
     app.add_url_rule("/api/agent/ui-copilot/chat/completions", "pvdb_ui_copilot_chat",
                      chat_completions_endpoint, methods=["POST"])
+    app.add_url_rule("/api/tools/ai-summary", "pvdb_tool_ai_summary",
+                     tool_ai_summary_endpoint, methods=["POST"])
     app.add_url_rule("/api/agent/ui-copilot/confirm/request", "pvdb_ui_copilot_confirm_request",
                      confirm_request_endpoint, methods=["POST"])
     app.add_url_rule("/api/agent/ui-copilot/confirm/approve", "pvdb_ui_copilot_confirm_approve",

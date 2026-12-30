@@ -6987,10 +6987,6 @@
           uiText('Ambiguous or conflicting identity. Confirm species. ','名称存在歧义或冲突，请核对物种。')+(identity.candidates||[]).join(' · ');
         card.insertBefore(el('div','ag-card-meta',label),card.children[1]||null);
       }
-      if (it.tool_summary && typeof it.tool_summary === 'object') {
-        var tsBox = renderToolSummary(it.tool_summary);
-        if (tsBox) card.appendChild(tsBox);
-      }
       if (visualDesk) visualDesk.attach(card, it);
       if (type==='table' || type==='raw' || type==='object') {
         var preview=el('details','ag-preview');
@@ -7946,41 +7942,12 @@
     det.appendChild(el('div', 'ag-pstep-body ag-pthink-text', String(entry.text || '')));
     return det;
   }
-  function renderToolSummary(summary) {
-    if (!summary || typeof summary !== 'object') return null;
-    var fields = [
-      ['purpose', 'Purpose', '用途'],
-      ['input', 'Input', '输入'],
-      ['output', 'Output', '输出'],
-      ['interpretation', 'Reading', '解读']
-    ];
-    var present = fields.filter(function (item) {
-      return summary[item[0]] != null && String(summary[item[0]]).trim();
-    });
-    if (!present.length) return null;
-    var box = el('div', 'ag-tool-summary');
-    box.appendChild(uiLabel('div', 'ag-tool-summary-title', 'AI tool note', 'AI 工具解读'));
-    present.forEach(function (item) {
-      var row = el('div', 'ag-tool-summary-row');
-      row.appendChild(uiLabel('span', 'ag-tool-summary-k', item[1], item[2]));
-      row.appendChild(el('span', 'ag-tool-summary-v', String(summary[item[0]])));
-      box.appendChild(row);
-    });
-    var bits = [];
-    if (summary.generated_by) bits.push(String(summary.generated_by));
-    if (summary.is_error) bits.push(uiText('tool error', '工具报错'));
-    if (bits.length) box.appendChild(el('div', 'ag-card-meta ag-tool-summary-meta', bits.join(' · ')));
-    return box;
-  }
   function renderProcessTool(entry, live) {
     var st = String(entry.status || 'running');
     var det = el('details', 'ag-pstep ag-ptool ag-tool-card ' + st);
     var sum = el('summary', 'ag-pstep-summary');
     sum.appendChild(processIcon('plug'));
     sum.appendChild(el('span', 'ag-pstep-label', processToolLabel(entry)));
-    if (entry.summary && typeof entry.summary === 'object') {
-      sum.appendChild(el('span', 'ag-tool-ai-flag', uiText('AI note', 'AI 解读')));
-    }
     var meta = el('span', 'ag-pstep-meta', '');
     if (entry.duration_ms != null) meta.textContent = formatProcessDuration(entry.duration_ms);
     else if (st === 'running') meta.textContent = '…';
@@ -7991,8 +7958,6 @@
     var body = el('div', 'ag-pstep-body ag-ptool-body body', bodyText);
     if (!bodyText) body.hidden = true;
     det.appendChild(body);
-    var summaryBox = renderToolSummary(entry.summary);
-    if (summaryBox) det.appendChild(summaryBox);
     return det;
   }
   function createProcessPanel(entries, opts) {
@@ -8097,8 +8062,7 @@
           add({kind: 'tool', step: Number(step.step) || 0, tool: String(step.tool || ''),
             status: step.is_error ? 'err' : 'ok', duration_ms: processDurationValue(step.elapsed_ms),
             query: step.query && typeof step.query === 'object' ? step.query : {},
-            body: String(step.result_preview || ''),
-            summary: step.tool_summary && typeof step.tool_summary === 'object' ? step.tool_summary : null});
+            body: String(step.result_preview || '')});
         } else {
           add({kind: 'tool', step: Number(step.step) || 0, tool: String(step.tool || ''),
             status: String(step.status || 'ok'), duration_ms: processDurationValue(step.elapsed_ms),
@@ -8131,37 +8095,6 @@
       ? uiText('Worked for ', '已工作 ') + formatProcessDuration(totalMs)
       : uiText('Process', '处理过程');
     return createProcessPanel(entries, {live: false, totalText: totalText});
-  }
-  function renderAiSummary(box, summary) {
-    if (!summary || typeof summary !== 'object') return;
-    var fields = [
-      ['background', 'Background', '背景'],
-      ['input', 'Input', '输入'],
-      ['method', 'Method', '方法'],
-      ['output', 'Output', '输出'],
-      ['discussion', 'Discussion', '讨论结果'],
-      ['limitations', 'Limitations', '局限性']
-    ];
-    var present = fields.filter(function (item) {
-      return summary[item[0]] != null && String(summary[item[0]]).trim();
-    });
-    if (!present.length) return;
-    var details = el('details', 'ag-ai-summary');
-    details.open = true;
-    details.appendChild(uiLabel('summary', '', 'AI Summary', 'AI 总结'));
-    var body = el('div', 'ag-ai-summary-body');
-    present.forEach(function (item) {
-      var section = el('section', 'ag-ai-summary-section');
-      section.appendChild(uiLabel('h4', 'ag-ai-summary-label', item[1], item[2]));
-      section.appendChild(el('div', 'ag-ai-summary-text', String(summary[item[0]])));
-      body.appendChild(section);
-    });
-    var metaBits = [];
-    if (summary.generated_by) metaBits.push(String(summary.generated_by));
-    if (summary.confidence) metaBits.push(uiText('confidence: ', '置信度：') + String(summary.confidence));
-    if (metaBits.length) body.appendChild(el('div', 'ag-card-meta ag-ai-summary-meta', metaBits.join(' · ')));
-    details.appendChild(body);
-    box.appendChild(details);
   }
   function renderClosingSummary(box, summary, content) {
     var text = String(summary == null ? '' : summary).replace(/\s+/g, ' ').trim();
@@ -8312,7 +8245,6 @@
     }
     linkifyAnswerReferences(md, String(content || ''), meta);
     renderClosingSummary(box, meta.closing_summary, content);
-    renderAiSummary(box, meta.ai_summary);
     renderSuggestedQueries(box, meta.suggested_queries || []);
     showVerificationBanner(box, meta);
     renderAnswerSources(box, meta);
@@ -8323,22 +8255,6 @@
     showDeepAnalysis(box, meta.deep_analysis);
 
     var cards = presentationForAnswer(meta.presentation || [], meta);
-    if (cards.length && Array.isArray(meta.steps) && meta.steps.length) {
-      // Each data card produced by a tool inherits that step's AI tool note.
-      var toolNotesByStep = {};
-      meta.steps.forEach(function (st) {
-        if (st && st.step != null && st.tool_summary && typeof st.tool_summary === 'object') {
-          toolNotesByStep[Number(st.step)] = st.tool_summary;
-        }
-      });
-      cards = cards.map(function (c) {
-        if (!c || c.tool_summary || c.step == null) return c;
-        var note = toolNotesByStep[Number(c.step)];
-        if (!note) return c;
-        return Object.assign({}, c, { tool_summary: note });
-      });
-    }
-
     // Everything technical lives behind one disclosure so the default view is
     // simply: question -> thinking (collapsed) -> answer -> one Details bar.
     var details = el('details', 'ag-evidence ag-answer-details');
@@ -11667,7 +11583,6 @@
       index_build_time: data.index_build_time || '',
       answer_status: data.answer_status || (data.verification && data.verification.downgraded ? 'unverified' : ''),
       token_usage: data.token_usage && typeof data.token_usage === 'object' ? data.token_usage : {},
-      ai_summary: data.ai_summary && typeof data.ai_summary === 'object' ? data.ai_summary : null,
       closing_summary: typeof data.closing_summary === 'string' ? data.closing_summary : '',
       use_memory: data.use_memory,
       use_revision: data.use_revision,
@@ -11839,7 +11754,6 @@
       corpus_version: payload.corpus_version || '', data_version: '',
       index_build_time: payload.index_build_time || '',
       answer_status: payload.answer_status || '', token_usage: {},
-      ai_summary: payload.ai_summary && typeof payload.ai_summary === 'object' ? payload.ai_summary : null,
       closing_summary: typeof payload.closing_summary === 'string' ? payload.closing_summary : '',
       conversation_id: state.conversationId || '', assistant_message_id: null,
       live_tools: [], force_data_cards: true,
@@ -12079,7 +11993,7 @@
         try {
           setStatus(uiText('Quick lookup…', '快速查询中…'));
           var quickPayload = await api('/api/agent/fast', {
-            method: 'POST', body: { kind: quick.kind, query: quick.query, include_ai_summary: true }
+            method: 'POST', body: { kind: quick.kind, query: quick.query }
           });
           var quickErrors = Number(quickPayload && quickPayload.tool_errors || 0);
           if (quickPayload && quickPayload.ok !== false && quickErrors === 0) {
@@ -12194,7 +12108,6 @@
         attachments: attachmentIds.length ? attachmentIds : undefined,
         skills: state.selectedSkills.length ? state.selectedSkills : undefined,
         mode: modeToRun,
-        include_ai_summary: true,
         analysis_mode: state.analysisMode,
         egress_ack: egressAck,
         plan_mode: !!state.planMode,

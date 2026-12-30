@@ -64,7 +64,6 @@ from .tool_search import attach_tool_search
 from .tool_router import route_tools, routing_prompt
 from .tool_intelligence import (auto_execute_readonly_plan, enrich_tool_route,
                                 merge_source_payloads, public_auto_execution)
-from .result_summary import summarize_analysis_result, summarize_tool_steps
 from .answer_review import review_agent_answer, public_answer_review
 from .verification import describe_evidence_scope, verify_answer
 from .evidence_contract import (
@@ -1498,7 +1497,6 @@ class AgentLoop:
             acceptance: Optional[Dict[str, Any]] = None,
             analysis_mode: str = "auto",
              workspace_context: Optional[Dict[str, Any]] = None,
-             include_ai_summary: Optional[bool] = None,
              include_answer_review: Optional[bool] = None,
              answer_review_regenerate: Optional[bool] = None,
              checkpoint: Optional[Dict[str, Any]] = None,
@@ -1506,9 +1504,6 @@ class AgentLoop:
         question = str(question or "").strip()
         if not question:
             raise ValueError("question is required")
-        if include_ai_summary is None:
-            include_ai_summary = os.environ.get("PVDB_AGENT_AI_SUMMARY", "0").strip().lower() \
-                not in ("", "0", "false", "no", "off")
         if include_answer_review is None:
             include_answer_review = os.environ.get("PVDB_AGENT_ANSWER_REVIEW", "1").strip().lower() \
                 not in ("0", "false", "no", "off")
@@ -2439,40 +2434,6 @@ class AgentLoop:
                     verification=ver_dict or None)
                 answer = sanitize_public_payload(
                     answer, getattr(self.registry, "public_base", ""))
-                ai_summary = None
-                if include_ai_summary and answer and stopped != "confirmation_required":
-                    try:
-                        ai_summary = summarize_analysis_result(
-                            self.llm,
-                            question=question,
-                            answer=answer,
-                            steps=steps,
-                            observed=observed,
-                            source_merges=source_merges,
-                        )
-                        if isinstance(ai_summary, dict):
-                            session_log.append("analysis/summary", {
-                                "generated_by": ai_summary.get("generated_by"),
-                                "generation_ms": ai_summary.get("generation_ms"),
-                                "fields": [k for k in ai_summary if k in (
-                                    "background", "input", "method", "output", "discussion")],
-                            })
-                    except Exception:
-                        ai_summary = None
-                    try:
-                        tool_summaries = summarize_tool_steps(
-                            self.llm, question=question, steps=steps, observed=observed)
-                        for _step, _summary in zip(steps, tool_summaries):
-                            if isinstance(_step, dict) and isinstance(_summary, dict):
-                                _step["tool_summary"] = _summary
-                        if tool_summaries:
-                            session_log.append("analysis/tool_summary", {
-                                "count": len(tool_summaries),
-                                "llm": sum(1 for t in tool_summaries
-                                           if t.get("generated_by") == "llm"),
-                            })
-                    except Exception:
-                        pass
                 out: Dict[str, Any] = {
                     "trace_id": trace_id,
                     "answer": answer,
@@ -2514,7 +2475,6 @@ class AgentLoop:
                     "fallback_used": bool(fallback_used),
                     "source_merge": list(source_merges[-8:]),
                     "auto_execution": public_auto_execution(auto_execution),
-                    "ai_summary": ai_summary,
                     "answer_review": public_answer_review(answer_review),
                     "resumed_from_checkpoint": bool(resumed_from_checkpoint),
                     "evidence_scope": describe_evidence_scope(observed, answer),

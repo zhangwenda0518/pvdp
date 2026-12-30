@@ -620,7 +620,6 @@ class TaskSessionHandler:
             "tool_calls": int(result.get("tool_calls") or 0),
             "tool_errors": int(result.get("tool_errors") or 0),
             "elapsed_seconds": result.get("elapsed_seconds"),
-            "ai_summary": result.get("ai_summary"),
         }
         raw = json.dumps(payload, ensure_ascii=False, default=str)
         if len(raw) > MAX_SESSION_RESULT_CHARS:
@@ -671,7 +670,6 @@ class TaskSessionHandler:
                 deadline=time.time() + self.timeout_seconds,
                 cancel_event=_CancelFlag(ctx),
                 acceptance=(session.get("acceptance") or None),
-                include_ai_summary=None,
             )
             if ctx.cancelled():
                 raise TaskCancelled()
