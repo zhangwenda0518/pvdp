@@ -24,7 +24,7 @@ if str(HERE.parent) not in sys.path:
 
 BEGIN, END = "<!-- tools:begin -->", "<!-- tools:end -->"
 _ROW = re.compile(r"^\s*(?:\||[-*])\s*`([a-z][a-z0-9_]*)`", re.M)
-_COUNT = re.compile(r"\b(\d+)\s+tools?\b")
+_COUNT = re.compile(r"\b(\d+)[\s-]+tools?\b", re.I)
 
 
 def doc_tool_names(text: str) -> Optional[List[str]]:

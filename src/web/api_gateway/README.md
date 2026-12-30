@@ -2,7 +2,7 @@
 
 只读 JSON API，把平台全部数据资产以程序化接口开放：参考序列、分类、宿主、引物、
 图库、症状、化合物、统计、EVE、抗病基因、宿主-病毒关联、网络、媒介、PAmiRDB、
-文献、系统发育、蛋白结构、蛋白组、分离物实体（PVDB-I）。共 **75 个可查询数据集 + 34 个文档端点 + 60 个手写端点**（实测 registry.py，2026-12-09）。
+文献、系统发育、蛋白结构、蛋白组、分离物实体（PVDB-I）。共 **78 个可查询数据集 + 34 个文档端点 + 71 个手写端点**（实测 registry.py，2026-12-30）。
 
 - 线上入口：`http://39.106.101.94/api/v1/`（目录）· `/api/v1/openapi.json`（OpenAPI 3 规范）
 - 人类文档：`src/web/site/help/api.html`（`/help/api.html`）
@@ -59,7 +59,7 @@ curl -s http://39.106.101.94/api/v1/health    # 公网验证
 
 ## MCP server（AI 助手直连）
 
-`mcp_server.py` 把 API 包装成 **Model Context Protocol** 服务器，**13 个工具 +
+`mcp_server.py` 把 API 包装成 **Model Context Protocol** 服务器，**21 个工具 +
 6 个资源 + 3 个提示词**，工具带 MCP annotations（`readOnlyHint` /
 `destructiveHint` / `openWorldHint`）：
 
@@ -78,6 +78,8 @@ curl -s http://39.106.101.94/api/v1/health    # 公网验证
 | `agent_run` | `(plan_id, confirm=True)` | `POST /api/agent/run`；`confirm` 非 `True` 时本地直接拒绝 |
 | `agent_research` | `(topic, include_web=True, max_steps=5)` | 先 plan（消息 `research: <topic>`）再 run，120 s 超时；无可执行计划时只返回 plan |
 | `agent_log` | `(limit=20)` | `GET /api/agent/log?limit=N`，`N` 夹在 1–200；读取脱敏审计日志 |
+
+系统动力学工具（7 个）：`phylo_catalog`、`phylo_job_status` 为只读查询；`evolution_temporal_signal`、`evolution_tdrp`、`deeppow_mode_b`、`evotempo_drt_xml`、`evotempo_bets` 会触发上传/分析或生成文件，标注为非只读。
 
 资源（客户端可直接挂载，不占工具调用）：`pvdb://catalog`、
 `pvdb://catalog/{module}`、`pvdb://dataset/{dataset}`、
@@ -110,8 +112,7 @@ curl -s http://39.106.101.94/api/v1/health    # 公网验证
 
 服务器侧远程托管（可选）：`PVDB_MCP_TRANSPORT=streamable-http PVDB_MCP_PORT=5020 python mcp_server.py`。
 
-设计要点：不给模型堆 221 条 REST path，而是「1 目录 + 2 通用查询 + 5 个高频
-查询 + 4 个智能体 + 资源/提示词」；工具 docstring 即模型可见说明书（含 ICTV
+设计要点：不把每条 REST path 都暴露为工具，而是用少量目录与通用查询工具覆盖数据面，再叠加受控智能体、系统动力学工具和资源/提示词；工具 docstring 即模型可见说明书（含 ICTV
 命名、filters 规范列名、meta.notes 行为约定）；单次返回截断 60k 字符，
 page_size 上限 100 保护模型上下文。
 
@@ -145,7 +146,7 @@ SQLite 偏移索引，写入 `cache/seq_<source>.db`，源文件 mtime/size 变�
 「检索接口 + 使用规范」三件套：
 
 - `plant-virus-db`：目录优先的检索流程（api_catalog → resolve_virus_name →
-  dataset_query/get_record → fetch_document）、13 个 MCP 工具/资源/提示词、
+  dataset_query/get_record → fetch_document）、21 个 MCP 工具 + 6 个资源 + 3 个提示词、
   过滤/分页/字段裁剪、限流与引用格式；附 `references/datasets.md` 全量数据集
   手册、`scripts/pvdb.py` 标准库 CLI、`scripts/gen_reference.py` 生成器。
 - `plant-virus-evidence`：证据分级、`virus360` 的 coverage/provenance 读法、

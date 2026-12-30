@@ -1,21 +1,35 @@
 ---
 name: plant-virus-db
-description: Query PVDP (Plant Virus Database Platform) — 213k plant-virus GenBank sequences, curated reference sequences, ICTV taxonomy, hosts and vectors, diagnostic primers, symptoms and photos, antiviral compounds, protein structures, and literature — through its read-only REST API or MCP server. Use when the user asks about a plant virus, virus taxonomy or naming, host range, insect vectors, diagnostic primers, symptoms, antiviral compounds, structures, or virus literature. 植物病毒、病毒分类与命名、宿主范围、介体、引物、症状、抗病毒化合物、蛋白结构、文献检索。
-metadata:
-  version: "1.0.0"
+description: Use when the user asks about plant-virus names, taxonomy, hosts, vectors, primers, symptoms, structures, sequences, compounds or literature. Query PVDP through its read-only REST API, MCP server or in-product Agent. 植物病毒数据库查询。
+keywords: virus, viral, taxonomy, host, vector, primer, symptom, compound, structure, literature, sequence, database, profile, 病毒, 分类, 宿主, 介体, 引物, 症状, 结构, 文献, 序列, 数据库, 档案
+version: "1.0.0"
+contract_version: pvdp-skill-contract/2
+scope: database
+evidence_policy: required
+citation_policy: tool_ids
+mutation_policy: read_only
 ---
-
 # Plant Virus DB — data access
 
 Use this skill whenever a plant-virus claim can be grounded in the database.
 Do not answer factual questions about plant viruses from memory when a query
 can settle them.
 
+## Response style
+
+Answer only the question the user asked. For a simple "tell me about X" query,
+give a short direct overview (accepted identity, primary host/host range, and
+the main vector when relevant) with at most 1-2 material caveats. Do not append
+unrequested module counts (primers, symptoms, photos, structures, compounds,
+literature), "other coverage" sections, or next-query suggestions. Use tables
+and structured reports only when the user asks for them or when comparing
+multiple entities.
+
 ## Two access paths
 
 | Path | Use when | Entry point |
 |---|---|---|
-| MCP server (preferred) | The client exposes `plant-virus-db` tools | Local stdio connector (21 tools) or the hosted Streamable-HTTP endpoint at `/mcp` (66 tools, personal Bearer token; see `/help/mcp.html`); in-product agent at `POST /api/agent/chat`; catalog first |
+| MCP server (preferred) | The client exposes `plant-virus-db` tools | Local stdio connector (21 tools) or the hosted Streamable-HTTP endpoint at `/mcp` (101 tools, personal Bearer token; see `/help/mcp.html`); in-product agent at `POST /api/agent/chat`; catalog first |
 | REST API | Shell, scripts, non-MCP clients | `https://plantvirusdb.top/api/v1` |
 
 Read-only examples use GET. Check the published contract for each operation. The MCP connector wraps the API
@@ -59,17 +73,18 @@ Local stdio connector (`src/web/api_gateway/mcp_server.py`). It returns raw API 
 | `phylo_job_status(job_id)` | Check an async phylodynamics upload job (phylo_YYYYMMDD_HHMMSS_xxxxxxxx). |
 
 
-## Hosted MCP & in-product agent tools (36)
+## Hosted MCP & in-product agent tools
 
 The hosted `/mcp` endpoint and `POST /api/agent/chat` share one registry
 (`src/web/api_gateway/agent_runtime/`). They wrap every result in the reliability
-envelope described below. Tool names beyond the local connector:
+envelope described below. The table is a high-frequency subset; the full 101-tool
+surface is returned by `tools/list` and documented in `/help/mcp.html`:
 
 | Tool | Semantics |
 |---|---|
 | `aggregate_dataset(dataset, group_by, filters=None, q=None, limit=50)` | Same grouped counts as above; `group_by` accepts a comma string or a list of 1–3 columns. |
 | `cohort_report(dataset, filters=None, q=None, sample_limit=5, breakdown_by=None)` | Cohort size + sample rows + optional 1–3 breakdowns. |
-| `get_structures(name)` | Structures section of `virus360` (record count + sample proteins) and dataset pointers (`structures.rvpsd.proteins`, `structures.uniprot.proteins`, …). |
+| `get_structures(name)` | One-call structure summary: profile records, experimental PDB rows/IDs, predicted/homology coverage, RVPSD model counts and dataset pointers. Use once for structure questions; do not chain dataset queries unless per-protein rows are requested. |
 | `suggest_names(q, type=None, limit=10)` | Fuzzy name/term suggestions across the global index (use before resolve_virus_name for acronyms/misspellings). |
 | `search_primers(q=None, filters=None, page=1, page_size=10)` | Search the in-silico primer catalog (`primers.catalog`: Species/Family/Genus/Type/Segment filters); computational designs, not wet-lab validation. |
 | `search_diseases(q=None, virus=None, evidence="supported"|"candidate"|"all", ...)` | Search PVDB-D disease entities with evidence tiers. |
@@ -77,10 +92,13 @@ envelope described below. Tool names beyond the local connector:
 | `get_molecular_phylogeny(family)` | ICTV molecular tree metadata (ids, figures, URLs, leaf/support stats) for one virus family. |
 | `sequence_stats(sequences, min_orf_nt=30)` | Local deterministic GC/AT/N%, ambiguous bases and six-frame ATG..stop ORF stats for 1–50 nucleotide records. |
 | `knowledge_query(query, deep=False)` | Ask the curated plant-virus knowledge base (RAG answer + citation sources). |
+| `knowledge_search(query, limit=6, source="all")` | Passage-level RAG search over ICTV/DPV/CountryRegs/Papers/ViroidDB/Antivirals; returns traceable text, source, section, DOI/PMID and URL. |
+| `literature_fulltext(query=None, pmid=None, doi=None, limit=4)` | Search PVDP's 6,525 AI-deep-read curated papers; returns full-text extracts (overview/methods/results/discussion), abstract, DOI/PMID and virus/host/vector, labeled `curated_fulltext_extract` vs `abstract_only`. |
 | `docking_catalog(kind="receptors"|"ligands", query=None, limit=10)` | Browse the docking receptor/ligand catalog. |
 | `sra_query(query, rank="species"|"genus"|"family", side="virus"|"plant"|"insect", limit=10)` | Query local SRA surveillance summaries (read-only). |
 | `design_primers(fasta, species=None, mode="PCR", num_pairs=5, ...)` | Submit FASTA to the primer-design service (mutating/confirmation; returns job_id + links). |
 | `classify_contigs(fasta)` | Submit FASTA contigs to Metabuli classification (mutating/confirmation; returns job_id + links). |
+| `build_ncbi_submission(mode="upload"|"batch"|"job", ...)` | Build a GenBank submission package with ncbisub (FASTA + optional ORF/metadata TSV, batch groups, or orfann_job/identify_job). In chat, attachments can be referenced via `fasta_attachment`/`orfs_attachment`/`metadata_attachment` or auto-selected; `example="upload"|"batch"` loads `/ncbisub/examples/` files. Mutating/confirmation; returns package_id/batch_id, counts, val errors, warnings and download/page links. |
 | `similarity_search(sequences, task="blastn", max_hits=50, max_hsps=25, wait_seconds=0, ...)` | Async BLAST of 1–50 nucleotide/protein sequences against the VMR MSL41 reference via TaxaBLAST; returns `search_id` (`sim_<32hex>`) or inline hits. |
 | `get_similarity_result(search_id, page=1, page_size=50, wait_seconds=0)` | Status/outcome/timings + paged hits (7-day retention). |
 | `list_analysis_tools()` | Analyze workbench tool schema (tools, params, defaults, ranges). |
@@ -95,8 +113,9 @@ envelope described below. Tool names beyond the local connector:
 | `cancel_analysis(task_id)` / `reply_analysis(task_id, message, idempotency_key=None)` | Cancel; or replay a finished task's stored input under a new title (`parent_task_id` links the new task). |
 | `list_analyses(limit=20, status=None)` | This token's recent tasks (all kinds). |
 
-Side-effecting tools (`submit_analysis`, `submit_task`, `cancel_analysis`,
-`reply_analysis`) are never auto-executed by the in-product agent: the first
+Tools marked `read_only=false` by the registry (including task submission and
+control, primer/contig/NCBI workflows, local-browser preparation, background
+dispatch, and `note_save`) are never auto-executed by the in-product agent: the first
 response returns `stopped="confirmation_required"` with `pending_calls`, and the
 client must resend with `confirm_mutating: true`.
 
@@ -104,7 +123,9 @@ client must resend with `confirm_mutating: true`.
 
 1. **Discover** — `api_catalog()`; never invent a dataset id or column name.
 2. **Normalize the name** — `resolve_virus_name()` (or `suggest()` first for
-   misspellings). Species columns store ICTV canonical names.
+   misspellings) before filtering species columns. For `virus_profile()` you
+   can pass the user's name/acronym directly: the profile resolves aliases
+   internally, so a separate resolve call is unnecessary for a simple profile.
 3. **Query** — `dataset_query()` for tables, `fetch_document()` for aggregates.
 4. **Drill down** — `get_record()` for the full row (sequence metadata,
    evidence fields) once the key is known.
@@ -224,7 +245,7 @@ dumping raw JSON:
 |---|---|---|
 | `{"meta": {total, page, page_size, pages, notes}, "data": [rows]}` | `dataset_query`, `get_sequence(json)` | Markdown table with only the columns the question needs; prefix count with dataset id + snapshot date; mention `meta.notes` if a filter was ignored. |
 | `{"meta": {group_by, columns, total_groups, returned, notes}, "data": [{<cols>, count}]}` | `aggregate_dataset`, `cohort_report`, REST `/aggregate` | Compact two/three-column table (`label | count`), note `total_groups` vs `returned`, label counts as grouped row counts. |
-| `{"canonical", "ictv_species", "aliases", "sections", "coverage", "provenance"}` | `virus_profile` | Bullet brief: identity → genome → hosts/vectors → symptoms → detection → structures/compounds → papers, each with count + tier; fold empty/errored sections into a caveat line. |
+| `{"canonical", "ictv_species", "aliases", "sections", "coverage", "provenance"}` | `virus_profile` | Answer only the asked fields. For a simple "tell me about X", give identity + primary host/host range + main vector when relevant, with at most 1-2 material caveats. Add other sections only when requested or directly needed. |
 | `{"tool", "data", "provenance", "limits", "notes"}` envelope | hosted MCP / in-product agent | Read `provenance.snapshot.checked_on`, `limits.truncated`, `notes`; cite the snapshot and mention truncation/errors. |
 | `{"task_id", "kind", "status", "progress", "job_id", ...}` | `submit_analysis` / `submit_task` / `get_analysis_status` | Show task id + status; only `completed` means done; link `result_url` / `result_page` when present. |
 | `{"search_id", "status", "outcome", "count", "hits": [...]}` | `similarity_search` / `get_similarity_result` | Table of `query | subject | pident | evalue | lineage` (top hits); `count=null` before `done`; hits are similarity evidence, not classification. |

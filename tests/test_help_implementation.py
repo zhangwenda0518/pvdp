@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Tests for the Help four-section restructure, Implementation page and tool help assistant.
+"""Tests for the Help four-section restructure and Implementation page.
 
 Covers:
 * src/web/site/help/index.html — grouped navigation links, preserved anchors, no malformed
@@ -7,25 +7,18 @@ Covers:
 * src/web/site/help/implementation.html — head metadata, single favicon, canonical/OG tags,
   inline accessible architecture SVG, required routes/ports/content, balanced
   markup and no stale methods.html link.
-* src/web/site/lib/help-assistant.js — Node syntax check (when available), path mapping for
-  every tool page, 500-char limit, PVDB_help export, safe DOM rendering (no raw
-  HTML APIs) and schema/fallback references.
 * No new ``.bak`` files next to the owned deliverables.
 """
 from __future__ import annotations
 
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
-import pytest
 from bs4 import BeautifulSoup
 
 ROOT = Path(__file__).resolve().parents[1]
 HELP_INDEX = ROOT / "src/web/site" / "help" / "index.html"
 IMPL = ROOT / "src/web/site" / "help" / "implementation.html"
-HELP_JS = ROOT / "src/web/site" / "lib" / "help-assistant.js"
 THIS_FILE = Path(__file__).resolve()
 
 UNCLOSED_I18N = re.compile(r'data-i18n="[^"\n]*<')
@@ -285,87 +278,36 @@ def test_implementation_markup_balance() -> None:
     assert soup.find(id="jobs") and soup.find(id="module-map") and soup.find(id="boundaries")
 
 
-# ---------------------------------------------------------------------------
-# Help assistant JS
-# ---------------------------------------------------------------------------
-
-def test_help_assistant_static_contract() -> None:
-    js = HELP_JS.read_text(encoding="utf-8")
-
-    for needle in (
-        "window.PVDB_help",
-        "/data/analysis_tools.json",
-        "SCHEMA_URL",
-        "fetch(SCHEMA_URL",
-        "PVDB_analyze_tool",
-        "pvdb_analyze_tool",
-        "PVDB_TOOL_ID",
-        "pvdb:toolchange",
-        "meta[name=\"pvdb-tool\"]",
-        "dataset.pvdbTool",
-        "'end_to_end'",
-        "'taxablast'",
-        "'evolution'",
-        "'identify'",
-        "'orfann'",
-        "'sdt'",
-        "'phylo'",
-        "'consensus'",
-        "'primers'",
-        "'walrus'",
-        "/analyze",
-        "/taxablast",
-        "/tools/evolution",
-        "/identify",
-        "/orfann",
-        "/tools/sdt",
-        "/tools/phylo",
-        "/tools/wasm-consensus",
-        "/primers",
-        "/tools/walrus",
-        "maxlength",
-        "MAX_LEN = 500",
-        "0 / ",
-        "localStorage",
-        "pvdb_lang",
-        "'zh'",
-        "Escape",
-        "/help/parameter-wiki.html",
-        "/help/output-formats.html",
-        "/examples/",
-        "/task-center/",
-        "textContent",
-        "createElement",
-        "createTextNode",
-        "appendChild",
-        "addEventListener",
-        "PVDB_help",
-    ):
-        assert needle in js, f"help-assistant.js missing: {needle!r}"
-
-    # Intent keywords EN + ZH documented in the assignment.
-    for kw in ("parameters", "outputs", "example", "program", "help", "error",
-               "参数", "输出", "示例", "程序", "帮助", "失败"):
-        assert kw in js, f"intent keyword missing: {kw!r}"
-
-    # Safe DOM rendering only: no raw HTML sinks or dynamic code execution.
-    for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
-        assert forbidden not in js, f"unsafe API used: {forbidden}"
-
-
-def test_help_assistant_node_syntax() -> None:
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node is not available")
-    proc = subprocess.run(
-        [node, "--check", str(HELP_JS)],
-        capture_output=True, text=True, timeout=30,
+def test_help_pages_have_no_stale_registry_counts() -> None:
+    """Help pages must describe the current source surfaces, not old snapshots."""
+    stale = (
+        "66-tool",
+        "66 tools",
+        "66 工具",
+        "69 tools",
+        "76 tools",
+        "76 个工具",
+        "98 tools",
+        "98 个工具",
+        "75 datasets",
+        "75 个数据集",
     )
-    assert proc.returncode == 0, proc.stderr or proc.stdout
+    hits = []
+    for page in sorted(IMPL.parent.glob("*.html")):
+        text = page.read_text(encoding="utf-8")
+        for literal in stale:
+            if literal in text:
+                hits.append(f"{page.name}: {literal}")
+    assert not hits, "stale count(s) remain: " + ", ".join(hits)
+
+    html = IMPL.read_text(encoding="utf-8")
+    assert "101-tool" in html
+    assert "101 tools" in html and "101 个工具" in html
+    assert "dataset catalog + docs" in html
 
 
 def test_no_new_backup_files() -> None:
-    for path in (IMPL, HELP_JS, THIS_FILE):
+    for path in (IMPL, THIS_FILE):
         leftovers = sorted(
             list(path.parent.glob(path.name + ".bak*"))
             + list(path.parent.glob(path.name + "*.orig*"))

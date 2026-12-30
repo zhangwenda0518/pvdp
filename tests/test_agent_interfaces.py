@@ -108,6 +108,33 @@ def test_every_mcp_tool_has_example_data():
         "virus_brief", "evidence_check", "dataset_recipe"}
 
 
+def test_mcp_test_contract_matches_source_surface():
+    """The live MCP matrix and its annotation policy follow mcp_server.py."""
+    import ast
+    import mcp_tool_examples  # noqa: E402
+    import mcp_tools_test  # noqa: E402
+
+    src = (API / "mcp_server.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    tools = []
+    non_read_only = set()
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for deco in node.decorator_list:
+            if (isinstance(deco, ast.Call) and isinstance(deco.func, ast.Attribute)
+                    and isinstance(deco.func.value, ast.Name)
+                    and deco.func.value.id == "mcp" and deco.func.attr == "tool"):
+                tools.append(node.name)
+                ann = next((kw.value for kw in deco.keywords
+                            if kw.arg == "annotations"), None)
+                if not (isinstance(ann, ast.Name) and ann.id == "_READ"):
+                    non_read_only.add(node.name)
+    assert len(tools) == 21 and len(tools) == len(set(tools))
+    assert set(mcp_tool_examples.EXAMPLES) == set(tools)
+    assert mcp_tools_test.NON_READ_ONLY == non_read_only
+
+
 def test_skill_cli_and_reference_exist(tmp_path):
     cli = SKILLS / "plant-virus-db" / "scripts" / "pvdb.py"
     gen = SKILLS / "plant-virus-db" / "scripts" / "gen_reference.py"

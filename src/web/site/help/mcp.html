@@ -102,7 +102,7 @@ footer{text-align:center;color:#9aa7b4;font-size:12px;padding:24px}
 <!--#[/site-meta]-->
 </head>
 <body class="resources-suite help-detail">
-<script src="/lib/site-nav.js?v=12fa2c12f868"></script>
+<script src="/lib/site-nav.js?v=5a02d12ba383"></script>
 <script src="/i18n.js?v=20261218f"></script>
 <div class="resource-head detail-title" id="top">
   <a class="back-help" href="/help/" data-zh="← 帮助文档" data-i18n="← Help &amp; Documentation|← 帮助文档">← Help &amp; Documentation</a><h1 data-i18n="Hosted MCP · PVDP agent access|托管 MCP · PVDP 智能体接入">Hosted MCP · PVDP agent access</h1>
@@ -120,22 +120,22 @@ footer{text-align:center;color:#9aa7b4;font-size:12px;padding:24px}
 
 <h2 class="sec" id="overview" data-i18n="Overview|概览">Overview</h2>
 <div class="card">
-  <p>The hosted endpoint implements MCP over Streamable HTTP at <code>/mcp</code> and exposes <strong data-i18n="76 tools|76 个工具">76 tools</strong> with one shared registry behind both external agents and the site's in-product agent. Read-only tools answer from the read-only <code>/api/v1</code> gateway; task tools wrap the platform's asynchronous job services (Analyze, TaxaBLAST, Evolution, folding) with a uniform task lifecycle.</p>
+  <p>The hosted endpoint implements MCP over Streamable HTTP at <code>/mcp</code> and exposes <strong data-i18n="101 tools|101 个工具">101 tools</strong> with one shared registry behind both external agents and the site's in-product agent. Read-only tools span the read-only <code>/api/v1</code> gateway, local indexes, ontology and website state, and user-scoped compute workspaces; task tools wrap asynchronous job services (Analyze, TaxaBLAST, Evolution, folding) and background-session workflows under a uniform lifecycle.</p>
   <ul>
     <li><b>Endpoint:</b> <code>https://plantvirusdb.top/mcp</code> (Streamable HTTP; JSON responses).</li>
     <li><b>Auth:</b> <code>Authorization: Bearer pvdb_ak_...</code> — a personal token you create in the panel below (signed-in platform account).</li>
     <li><b>Token limits:</b> 90-day default expiry, revocable any time, per-token daily response-byte quota (default 2 GiB/day, reset at UTC midnight), <code>429</code> with <code>Retry-After</code> when exhausted.</li>
     <li><b>Aggregate endpoint:</b> <code>GET /api/v1/&lt;module&gt;/&lt;name&gt;/aggregate?group_by=col1[,col2[,col3]]&amp;limit=50</code> returns grouped counts with the same filters as the dataset; also exposed as <code>aggregate_dataset</code> / <code>cohort_report</code>.</li>
     <li><b>Rate limits:</b> nginx per-IP burst limits (existing <code>pvdb_agent</code> zone); payload ≤ 4 MB.</li>
-    <li><b>Privacy:</b> tool args are validated against JSON Schema; queries are read-only except explicit task submission; the audit trail stores tool names/arg key names — never message text, FASTA, keys or token plaintext. See <a href="/privacy.html">/privacy.html</a>.</li>
+    <li><b>Privacy:</b> tool args are validated against JSON Schema; queries are read-only by default; non-read-only tools are marked in the catalog and require a write-scoped token; the audit trail stores tool names/arg key names — never message text, FASTA, keys or token plaintext. See <a href="/privacy.html">/privacy.html</a>.</li>
   </ul>
-  <div class="note" data-i18n="The downloadable stdio connector is a separate package. Edition 2026.12.18 declares 13 connector tools, 6 resources and 3 prompts. The hosted catalogue below describes server capabilities, not the permissions of a particular account.|本地 stdio 连接器单独发布。2026.12.18 版声明了 13 个连接器工具、6 个资源和 3 个提示词。下方托管服务目录说明服务器能力，不代表某个账号的实际权限。">The downloadable stdio connector is a separate package. Edition 2026.12.18 declares 13 connector tools, 6 resources and 3 prompts. The hosted catalogue below describes server capabilities, not the permissions of a particular account.</div>
+  <div class="note" data-i18n="Versioned surfaces. The hosted /mcp service and the in-product agent share the 101-tool agent_runtime registry documented on this page. The standalone stdio connector in the current source tree declares 21 connector tools, 6 resources and 3 prompts. The frozen download package edition 2026.12.18 still declares 13 connector tools, 6 resources and 3 prompts; see /help/api.html and /help/client-manifest.json for the exact downloaded artifact. Tool lists describe server capabilities, not the permissions of a particular account.|版本差异。托管 /mcp 服务与站内智能体共享本页记录的 101 个工具的 agent_runtime 注册表。当前源码树中的独立 stdio 连接器声明 21 个连接器工具、6 个资源和 3 个提示词。冻结的 2026.12.18 下载包仍声明 13 个连接器工具、6 个资源和 3 个提示词；请以 /help/api.html 和 /help/client-manifest.json 核对具体下载产物。工具目录说明服务器能力，不代表某个账号的实际权限。">Versioned surfaces. The hosted /mcp service and the in-product agent share the 101-tool agent_runtime registry documented on this page. The standalone stdio connector in the current source tree declares 21 connector tools, 6 resources and 3 prompts. The frozen download package edition 2026.12.18 still declares 13 connector tools, 6 resources and 3 prompts; see /help/api.html and /help/client-manifest.json for the exact downloaded artifact. Tool lists describe server capabilities, not the permissions of a particular account.</div>
 </div>
 
 <h2 class="sec" id="token" data-i18n="1 · Create a token|1 · 创建令牌">1 · Create a token</h2>
 <div class="card" id="token-panel">
   <p>Sign in with your platform account (<a href="/account/login?next=/help/mcp.html">/account/</a>), then create a token here. The plaintext <code>pvdb_ak_...</code> value is shown exactly once — copy it immediately. You can revoke tokens at any time; expired/revoked tokens answer HTTP 401.</p>
-  <p><b>Scope:</b> <code>read</code> (default) exposes only read-only tools and refuses side-effecting calls with HTTP 403 <code>insufficient_scope</code>; <code>write</code> also allows <code>submit_analysis</code>, <code>submit_task</code>, <code>design_primers</code>, <code>classify_contigs</code> and other job tools. 默认 <code>read</code> 只读；需要提交分析任务时再选择 <code>write</code>。</p>
+  <p><b>Scope:</b> <code>read</code> (default) exposes only tools marked read-only and refuses other calls with HTTP 403 <code>insufficient_scope</code>; <code>write</code> also allows tools marked <code>read_only=false</code> in the registry, such as task submission/control, primer/contig/NCBI workflows, local-browser preparation, background dispatch and owner-scoped notes. 默认 <code>read</code> 只读；需要提交或控制任务、写入笔记等操作时再选择 <code>write</code>。</p>
   <div class="row">
     <input id="tok-name" maxlength="80" value="claude-code" aria-label="Token name" placeholder="Token name">
     <label class="zh"><span data-i18n="days|天数">days</span> <input id="tok-ttl" type="number" min="1" max="3650" value="90" style="width:74px"></label>
@@ -191,9 +191,11 @@ curl -s https://plantvirusdb.top/mcp \
   <div class="note">Any Streamable-HTTP MCP client can connect; stdio-only clients can bridge with <code>npx mcp-remote</code>. The server returns JSON bodies (no SSE buffering required), and sessions keep an <code>Mcp-Session-Id</code> header across requests.</div>
 </div>
 
-<h2 class="sec" id="tools" data-i18n="3 · Tools (76)|3 · 工具（76）">3 · Tools (76)</h2>
+<h2 class="sec" id="tools" data-i18n="3 · Tools (101)|3 · 工具（101）">3 · Tools (101)</h2>
 <div class="card">
 <p>The registry below is the single source of truth for <code>tools/list</code>, the in-product agent and this table; CI checks that the table and tool count match the live registry.</p>
+<p>Every hosted tool publishes an envelope <code>outputSchema</code> (<code>tool</code>, <code>data</code>, <code>provenance</code>, <code>limits</code>, <code>notes</code>, <code>snapshot</code>) and returns both JSON text content and <code>structuredContent</code>. Data tools use the unified query contract <code>pvdp-query-contract/1</code>: <code>dataset_id</code>, <code>data_scope</code>, applied/ignored filters, <code>match_rule</code>, <code>selection</code>, <code>total_matched</code>, <code>returned_rows</code>, <code>dataset_version</code>, <code>collection_fingerprint</code> and <code>result_fingerprint</code>. <code>dataset_query</code>, <code>aggregate_dataset</code> and <code>cohort_report</code> run in strict mode with <code>match_rule=exact</code>; unknown filters or unsupported scopes return an error instead of returning unfiltered rows.</p>
+<p data-i18n="Catalog size guard: when the complete catalog exceeds the 80,000-character catalog cap, api_catalog() and pvdb://catalog return a valid-JSON truncation envelope (truncated, original_chars, limit, keys, preview) instead of invalid JSON. Call api_catalog(module=&quot;reference&quot;) or pvdb://catalog/reference to obtain a parseable module-scoped catalog; the module and dataset tools remain fully usable.|目录大小保护：完整目录超过 80,000 字符目录上限时，api_catalog() 与 pvdb://catalog 返回合法的 JSON 截断信封（truncated、original_chars、limit、keys、preview），而不是无效 JSON。可调用 api_catalog(module=&quot;reference&quot;) 或 pvdb://catalog/reference 获取可解析的模块级目录；模块和数据集工具仍可正常使用。">Catalog size guard: when the complete catalog exceeds the 80,000-character catalog cap, <code>api_catalog()</code> and <code>pvdb://catalog</code> return a valid-JSON truncation envelope (<code>truncated</code>, <code>original_chars</code>, <code>limit</code>, <code>keys</code>, <code>preview</code>) instead of invalid JSON. Call <code>api_catalog(module="reference")</code> or <code>pvdb://catalog/reference</code> to obtain a parseable module-scoped catalog; the module and dataset tools remain fully usable.</p>
 <div class="detail-scroll" tabindex="0"><table>
 <thead><tr><th data-i18n="Tool|工具">Tool</th><th data-i18n="Read-only|只读">Read-only</th><th data-i18n="What it does|作用">What it does</th></tr></thead>
 <tbody>
@@ -216,10 +218,33 @@ curl -s https://plantvirusdb.top/mcp \
 <tr><td><code>pubmed_fetch</code></td><td>yes</td><td data-i18n="Get PubMed bibliographic metadata by a single PMID|按单个 PMID 获取 PubMed 书目元数据">Get PubMed bibliographic metadata by a single PMID</td></tr>
 <tr><td><code>ols_terms</code></td><td>yes</td><td data-i18n="Find candidate ontology terms and IDs in EBI OLS|在 EBI OLS 中查找候选本体词条与 ID">Find candidate ontology terms and IDs in EBI OLS</td></tr>
 <tr><td><code>ols_ontologies</code></td><td>yes</td><td data-i18n="Look up EBI OLS ontology metadata by short code such as PO|按 PO 等短代码查询 EBI OLS 本体元数据">Look up EBI OLS ontology metadata by short code such as PO</td></tr>
+<tr><td><code>ictv_ontology_resolve</code></td><td>yes</td><td data-i18n="Resolve a virus name/abbreviation/ICTV ID/VMR ID/ICTV IRI to the current ICTV taxon in the EVORA/ICTV Ontology (EBI OLS4), with rank, lineage, synonyms/previous names and obsolete replacement chains|在 EVORA/ICTV 本体（EBI OLS4）中把病毒名/缩写/ICTV ID/VMR ID/ICTV IRI 解析为当前 ICTV 分类单元，返回阶元、谱系、异名/曾用名与废弃替换链">Resolve a virus name/abbreviation/ICTV ID/VMR ID/ICTV IRI to the current ICTV taxon in the EVORA/ICTV Ontology (EBI OLS4), with rank, lineage, synonyms/previous names and obsolete replacement chains</td></tr>
+<tr><td><code>ictv_ontology_history</code></td><td>yes</td><td data-i18n="List MSL release versions (names, ICTV IDs, obsolete flags, replacements, IRIs) recorded for a virus taxon in the EVORA/ICTV Ontology|列出 EVORA/ICTV 本体中某病毒分类单元的各 MSL 版本（名称、ICTV ID、废弃标记、替换目标、IRI）">List MSL release versions (names, ICTV IDs, obsolete flags, replacements, IRIs) recorded for a virus taxon in the EVORA/ICTV Ontology</td></tr>
 <tr><td><code>pvdp_visual_evidence</code></td><td>yes</td><td data-i18n="Attributed symptom photos and descriptions by exact name|按精确名称获取带署名的症状照片与描述">Attributed symptom photos and descriptions by exact name</td></tr>
 <tr><td><code>pvdp_dictionary</code></td><td>yes</td><td data-i18n="Dataset fields, keys and counting units|数据集字段、键与计数单位">Dataset fields, keys and counting units</td></tr>
 <tr><td><code>pvdp_output_guide</code></td><td>yes</td><td data-i18n="Expected workbench output files and columns, not job status|工作台预期输出文件与列，不含任务状态">Expected workbench output files and columns, not job status</td></tr>
 <tr><td><code>pvdp_dashboard</code></td><td>yes</td><td data-i18n="Precomputed platform record counts by scope and series|按范围与系列预计算的平台记录数">Precomputed platform record counts by scope and series</td></tr>
+<tr><td><code>website_capabilities</code></td><td>yes</td><td data-i18n="Search/get/list website routes, features, parameters, controls and visual components|检索/获取/列出网站路由、功能、参数、控件与可视化组件">Search/get/list website routes, features, parameters, controls and visual components</td></tr>
+<tr><td><code>data_catalog</code></td><td>yes</td><td data-i18n="Versioned Data Catalog: field types, units, definitions, filter rules|带版本的 Data Catalog：字段类型、单位、口径与筛选规则">Versioned Data Catalog: field types, units, definitions, filter rules</td></tr>
+<tr><td><code>metric_semantics</code></td><td>yes</td><td data-i18n="Metric semantics registry: units, scope, formula, caveat, versioned values|指标语义注册：单位、口径、公式、注意事项与版本化数值">Metric semantics registry: units, scope, formula, caveat, versioned values</td></tr>
+<tr><td><code>site_visual_dashboard</code></td><td>yes</td><td data-i18n="Build a multi-panel in-chat dashboard from real datasets and website views|用真实数据集与网站视图构建多面板对话内工作台">Build a multi-panel in-chat dashboard from real datasets and website views</td></tr>
+<tr><td><code>show_site_view</code></td><td>yes</td><td data-i18n="Offer a typed single-view navigation card (map, distribution, photos, profile, tree, molecular, structure)|提供类型化单视图导航卡片（地图、分布、图片、档案、进化树、分子树、结构）">Offer a typed single-view navigation card (map, distribution, photos, profile, tree, molecular, structure)</td></tr>
+<tr><td><code>website_current_page</code></td><td>yes</td><td>Get current website page and active component</td></tr>
+<tr><td><code>website_read_state</code></td><td>yes</td><td>Read the bounded live Website State Tree</td></tr>
+<tr><td><code>website_list_components</code></td><td>yes</td><td>List live page components and actions</td></tr>
+<tr><td><code>website_get_selection</code></td><td>yes</td><td>Get current selected entity/row/component</td></tr>
+<tr><td><code>website_get_filters</code></td><td>yes</td><td>Get active filters and controls</td></tr>
+<tr><td><code>website_get_visible_data</code></td><td>yes</td><td>Get visible component preview data</td></tr>
+<tr><td><code>website_get_chart_state</code></td><td>yes</td><td>Get chart/view states and controls</td></tr>
+<tr><td><code>website_state_diff</code></td><td>yes</td><td>Diff before/after Website State Tree snapshots</td></tr>
+<tr><td><code>website_restore_state</code></td><td>yes</td><td>Prepare restore plan from a previous snapshot</td></tr>
+<tr><td><code>compute_workspace_info</code></td><td>yes</td><td data-i18n="Get the user's isolated Research Computing workspace layout, quotas, read-only /data/full and /data/ref and data version|获取用户隔离的科研计算工作区结构、配额、只读 /data/full 与 /data/ref 及数据版本">Get the user's isolated Research Computing workspace layout, quotas, read-only /data/full and /data/ref and data version</td></tr>
+<tr><td><code>compute_data_assets</code></td><td>yes</td><td data-i18n="List public FULL/REF data assets available read-only to compute jobs|列出计算任务可只读访问的公开 FULL/REF 数据资产">List public FULL/REF data assets available read-only to compute jobs</td></tr>
+<tr><td><code>compute_run_python</code></td><td>yes</td><td data-i18n="Run Python in the user's isolated workspace with raw data read-only, no network, saved script/logs/outputs/provenance (sync or background)|在用户隔离工作区运行 Python：原始数据只读、无网络，保存脚本/日志/输出/溯源（同步或后台）">Run Python in the user's isolated workspace with raw data read-only, no network, saved script/logs/outputs/provenance (sync or background)</td></tr>
+<tr><td><code>compute_job_status</code></td><td>yes</td><td data-i18n="Get computing job status, stage/progress, outputs, verification and provenance|获取计算任务状态、阶段/进度、输出、校验与溯源">Get computing job status, stage/progress, outputs, verification and provenance</td></tr>
+<tr><td><code>compute_list_jobs</code></td><td>yes</td><td data-i18n="List saved computing jobs for the current workspace project|列出当前工作区项目保存的计算任务">List saved computing jobs for the current workspace project</td></tr>
+<tr><td><code>compute_read_artifact</code></td><td>yes</td><td data-i18n="Preview a text artifact (script, CSV/TSV/JSON, log) from a computing job; binary files return metadata|预览计算任务的文本产物（脚本、CSV/TSV/JSON、日志）；二进制文件返回元数据">Preview a text artifact (script, CSV/TSV/JSON, log) from a computing job; binary files return metadata</td></tr>
+
 <tr><td><code>api_catalog</code></td><td>yes</td><td>List datasets/doc endpoints; call first</td></tr>
 <tr><td><code>read_persisted_result</code></td><td>yes</td><td>Page back a large tool result saved during compaction (art_ ref, owner-scoped)</td></tr>
 <tr><td><code>note_save</code></td><td>write*</td><td data-i18n="Create/update an owner-scoped structured note (project brief or research source notes); internal write, no external mutation|创建/更新当前所有者的结构化笔记（项目简报或研究来源笔记）；内部写入，无外部变更">Create/update an owner-scoped structured note (project brief or research source notes); internal write, no external mutation</td></tr>
@@ -273,6 +298,9 @@ curl -s https://plantvirusdb.top/mcp \
 <tr><td><code>submit_task</code></td><td>no</td><td>Submit taxablast / evolution / fold job (same task lifecycle)</td></tr>
 <tr><td><code>reply_analysis</code></td><td>no</td><td>Follow-up run on the same stored input (stateless jobs)</td></tr>
 <tr><td><code>retry_analysis</code></td><td>no</td><td>Resume/retry a failed or cancelled task from stored input (completed tasks are reused, not re-run)</td></tr>
+<tr><td><code>dispatch_task</code></td><td>no</td><td data-i18n="Dispatch a bounded background task session (one dispatch level; explicit tool allow-list; acceptance gate)|派发有边界约束的后台任务会话（只允许一层派发、显式工具白名单与验收门）">Dispatch a bounded background task session (one dispatch level; explicit tool allow-list; acceptance gate)</td></tr>
+<tr><td><code>get_task_status</code></td><td>yes</td><td data-i18n="Owner-scoped status, verifier state, acceptance and result of a dispatched task session|查询已派发任务会话的状态、验收状态与结果（按所有者隔离）">Owner-scoped status, verifier state, acceptance and result of a dispatched task session</td></tr>
+<tr><td><code>conversation_search</code></td><td>yes</td><td data-i18n="Owner-scoped SQLite FTS5 search over retained project/conversation messages (substring fallback, bounded snippets)|按所有者隔离检索保留期内的项目/会话消息（FTS5，子串回退，返回有界摘要片段）">Owner-scoped SQLite FTS5 search over retained project/conversation messages (substring fallback, bounded snippets)</td></tr>
 </tbody>
 </table></div>
 <!-- tools:begin -->
@@ -298,10 +326,32 @@ curl -s https://plantvirusdb.top/mcp \
 | `pubmed_fetch` | yes | Get PubMed bibliographic metadata by a single PMID |
 | `ols_terms` | yes | Find candidate ontology terms and IDs in EBI OLS |
 | `ols_ontologies` | yes | Look up EBI OLS ontology metadata by short code such as PO |
+| `ictv_ontology_resolve` | yes | Resolve a virus name/abbreviation/ICTV ID/VMR ID/ICTV IRI to the current ICTV taxon in the EVORA/ICTV Ontology (EBI OLS4), with rank, lineage, synonyms/previous names and obsolete replacement chains |
+| `ictv_ontology_history` | yes | List MSL release versions (names, ICTV IDs, obsolete flags, replacements, IRIs) recorded for a virus taxon in the EVORA/ICTV Ontology |
 | `pvdp_visual_evidence` | yes | Attributed symptom photos and descriptions by exact name |
 | `pvdp_dictionary` | yes | Dataset fields, keys and counting units |
 | `pvdp_output_guide` | yes | Expected workbench output files and columns, not job status |
 | `pvdp_dashboard` | yes | Precomputed platform record counts by scope and series |
+| `website_capabilities` | yes | Search/get/list website routes, features, parameters, controls and visual components |
+| `data_catalog` | yes | Versioned Data Catalog: field types, units, definitions, filter rules |
+| `metric_semantics` | yes | Metric semantics registry: units, scope, formula, caveat, versioned values |
+| `site_visual_dashboard` | yes | Build a multi-panel in-chat dashboard from real datasets and website views |
+| `show_site_view` | yes | Offer a typed single-view navigation card (map, distribution, photos, profile, tree, molecular, structure) |
+| `website_current_page` | yes | Get current website page and active component |
+| `website_read_state` | yes | Read the bounded live Website State Tree |
+| `website_list_components` | yes | List live page components and actions |
+| `website_get_selection` | yes | Get current selected entity/row/component |
+| `website_get_filters` | yes | Get active filters and controls |
+| `website_get_visible_data` | yes | Get visible component preview data |
+| `website_get_chart_state` | yes | Get chart/view states and controls |
+| `website_state_diff` | yes | Diff before/after Website State Tree snapshots |
+| `website_restore_state` | yes | Prepare restore plan from a previous snapshot |
+| `compute_workspace_info` | yes | Get the user's isolated Research Computing workspace layout, quotas, read-only /data/full and /data/ref and data version |
+| `compute_data_assets` | yes | List public FULL/REF data assets available read-only to compute jobs |
+| `compute_run_python` | yes | Run Python in the user's isolated workspace with raw data read-only, no network, saved script/logs/outputs/provenance (sync or background) |
+| `compute_job_status` | yes | Get computing job status, stage/progress, outputs, verification and provenance |
+| `compute_list_jobs` | yes | List saved computing jobs for the current workspace project |
+| `compute_read_artifact` | yes | Preview a text artifact (script, CSV/TSV/JSON, log) from a computing job; binary files return metadata |
 | `api_catalog` | yes | List datasets/doc endpoints; call first |
 | `read_persisted_result` | yes | Page back a large tool result saved during compaction (art_ ref, owner-scoped) |
 | `note_save` | write* | Create/update an owner-scoped structured note (project brief or research source notes); internal write, no external mutation |
@@ -355,6 +405,9 @@ curl -s https://plantvirusdb.top/mcp \
 | `submit_task` | no | Submit taxablast / evolution / fold job (same task lifecycle) |
 | `reply_analysis` | no | Follow-up run on the same stored input (stateless jobs) |
 | `retry_analysis` | no | Resume/retry a failed or cancelled task from stored input (completed tasks are reused, not re-run) |
+| `dispatch_task` | no | Dispatch a bounded background task session (one dispatch level; explicit tool allow-list; acceptance gate) |
+| `get_task_status` | yes | Owner-scoped status, verifier state, acceptance and result of a dispatched task session |
+| `conversation_search` | yes | Owner-scoped SQLite FTS5 search over retained project/conversation messages (substring fallback, bounded snippets) |
 -->
 <!-- tools:end -->
 <pre># Typical read-only flow
@@ -409,7 +462,7 @@ build_ncbi_submission(mode="batch", fasta="...", metadata_tsv="...") → batch_i
       <tr><td><code>internal_error</code></td><td>Unexpected server failure; no stack trace is leaked to the agent</td></tr>
     </tbody>
   </table></div>
-  <div class="warn">Side-effecting tools (<code>submit_analysis</code> / <code>submit_task</code> / <code>cancel_analysis</code> / <code>reply_analysis</code> / <code>build_ncbi_submission</code>) execute server work. In the in-product assistant they are blocked until the user confirms; with a personal MCP token the token is the authenticated, quota-metered identity. Review the tool call before running it.</div>
+  <div class="warn"><b>Non-read-only tools.</b> Check the Read-only column above or <code>annotations.readOnlyHint</code> in <code>tools/list</code>. These tools can change owner-scoped state, submit/control jobs, prepare a browser-local execution, or dispatch background work. In the in-product assistant every tool marked <code>read_only=false</code> stops for explicit user confirmation; with a personal MCP token, token scope and annotations govern access and the token is the authenticated, quota-metered identity. Review the tool call before running it.</div>
   <h3>In-product agent endpoint</h3>
 <pre>POST /api/agent/chat
 {"message": "Tell me about tomato yellow leaf curl virus",

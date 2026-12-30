@@ -20,16 +20,16 @@ Three surfaces, one contract:
 
 | Surface | Where | What it gives an agent |
 |---|---|---|
-| **REST API** | `https://plantvirusdb.top/api/v1` | OpenAPI 3.0.3, 75 datasets + 34 document endpoints + 61 handwritten routes (incl. `/api/v1/<module>/<name>/aggregate`); read-only JSON. |
+| **REST API** | `https://plantvirusdb.top/api/v1` | OpenAPI 3.0.3, 78 datasets + 34 document endpoints + 71 handwritten routes (incl. `/api/v1/<module>/<name>/aggregate`); read-only JSON. |
 | **Local MCP** | [`src/web/api_gateway/mcp_server.py`](../src/web/api_gateway/mcp_server.py) | 21 tools (data + aggregate + controlled agent + phylodynamics), 6 resources, 3 prompts; stdio (or streamable-http). |
-| **Hosted MCP / agent** | [`src/web/api_gateway/agent_runtime/`](../src/web/api_gateway/agent_runtime/README.md) · `/mcp` · `/api/agent/chat` | 76 tools with personal Bearer tokens, quota, task lifecycle (Analyze/TaxaBLAST/Evolution/fold), similarity search, provenance envelope; see `/help/mcp.html`. |
+| **Hosted MCP / agent** | [`src/web/api_gateway/agent_runtime/`](../src/web/api_gateway/agent_runtime/README.md) · `/mcp` · `/api/agent/chat` | 101 tools with personal Bearer tokens, quota, task lifecycle (Analyze/TaxaBLAST/Evolution/fold), similarity search, provenance envelope; see `/help/mcp.html`. |
 | **Skills** | this directory | How to retrieve *and interpret* evidence: catalog-first queries, caveats, claim calibration, workflows. |
 
 ```text
 skills/
 ├── plant-virus-db/        # retrieval: tools, resources, limits, citation contract
 │   ├── SKILL.md
-│   ├── references/datasets.md      # generated catalog snapshot (75 + 34)
+│   ├── references/datasets.md      # generated catalog snapshot
 │   └── scripts/
 │       ├── pvdb.py                 # stdlib CLI (catalog/query/record/profile/sequence)
 │       └── gen_reference.py        # regenerate references/datasets.md
@@ -43,7 +43,12 @@ skills/
 ## Install
 
 Skills follow the `SKILL.md` convention (YAML frontmatter `name` + `description`,
-Markdown body). Copy whole directories; no build step, no local database.
+Markdown body). Built-in skills also declare **Skill Contract v2** fields:
+`contract_version: pvdp-skill-contract/2`, `scope`, `evidence_policy`,
+`citation_policy`, and `mutation_policy`. Run `python scripts/lint_skills.py` before
+changing them (v2 fields and enums, name/directory match, keyword cap and injection
+budgets are checked; invalid v2 skills are skipped by the runtime). Copy whole
+directories; no build step, no local database.
 
 ```bash
 python skills/install.py --list
@@ -68,11 +73,14 @@ cp -r skills/plant-virus-db skills/plant-virus-evidence skills/plant-virus-workf
 `evolution_temporal_signal`, `evolution_tdrp`, `deeppow_mode_b`,
 `evotempo_drt_xml`, `evotempo_bets`, `phylo_job_status`).
 
-**Hosted Streamable-HTTP MCP (76 tools):** the same core tools plus
+**Hosted Streamable-HTTP MCP (101 tools):** extends the local connector with
+ontology, website-state, research-compute and task-dispatch tools; representative
+entries include
 `aggregate_dataset`, `cohort_report`, `get_structures`, `similarity_search`,
 `get_similarity_result`, `list_analysis_tools`, `plan_local_analysis`,
 `submit_analysis`, `submit_task`, `get_analysis_status`, `get_analysis_result`,
-`cancel_analysis`, `list_analyses`, `reply_analysis`, `export_task_result`. Auth is a personal
+`cancel_analysis`, `list_analyses`, `reply_analysis`, `export_task_result`.
+The full list is returned by `tools/list` and documented at `/help/mcp.html`. Auth is a personal
 `pvdb_ak_...` token from `/help/mcp.html#token`; results use the provenance
 envelope (`tool/data/provenance/limits/notes`), failures carry structured error
 codes, and task tools follow `queued|working|completed|failed|cancelled`.
@@ -104,8 +112,8 @@ Verify:
 
 ```bash
 cd src/web/api_gateway
-python mcp_test.py https://plantvirusdb.top/api/v1      # quick 23-check smoke
-python mcp_tools_test.py --delay 0.35               # full 87-case matrix
+python mcp_test.py https://plantvirusdb.top/api/v1      # quick smoke
+python mcp_tools_test.py --delay 0.35               # full executable matrix
 cd .. && python tools/pvdp_agent_demo.py            # 14 application scenarios
 ```
 
@@ -151,10 +159,10 @@ python skills/plant-virus-db/scripts/pvdb.py aggregate reference.refseqs --group
 
 PVDP 现在对外提供三套 Agent 接口：
 
-1. **REST API**：`/api/v1`，OpenAPI 3.0.3（JSON + YAML 双格式），75 个数据集 +
-   34 个文档端点 + 61 个手写端点；`reference/sequence/<accession>` 取真实序列
+1. **REST API**：`/api/v1`，OpenAPI 3.0.3（JSON + YAML 双格式），78 个数据集 +
+   34 个文档端点 + 71 个手写端点；`reference/sequence/<accession>` 取真实序列
    （JSON/FASTA，支持批量）；`<module>/<name>/aggregate` 做分组计数。
-2. **MCP**：本地 stdio 连接器 21 个工具（含 `aggregate_dataset` 与 7 个 phylodynamics 工具）；托管 Streamable-HTTP `/mcp` 71 个工具（个人令牌、配额、任务生命周期、相似性检索、provenance 信封），站内智能体 `POST /api/agent/chat` 共用同一注册表，写操作需确认；详见 `/help/mcp.html`。
+2. **MCP**：本地 stdio 连接器 21 个工具（含 `aggregate_dataset` 与 7 个 phylodynamics 工具）；托管 Streamable-HTTP `/mcp` 101 个工具（个人令牌、配额、任务生命周期、相似性检索、provenance 信封），站内智能体 `POST /api/agent/chat` 共用同一注册表，写操作需确认；详见 `/help/mcp.html`。
 3. **Skills**：三套可安装的 `SKILL.md`——
    `plant-virus-db`（检索）、`plant-virus-evidence`（证据评估）、
    `plant-virus-workflow`（多步研究流程），外加 `references/datasets.md`

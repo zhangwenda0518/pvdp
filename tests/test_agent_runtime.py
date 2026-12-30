@@ -625,12 +625,14 @@ def test_mcp_http_auth_and_tool_call(tmp_path):
                        token=token, session_id=session_id)
         assert tl.status_code == 200, tl.text
         tools = tl.json()["result"]["tools"]
-        assert len(tools) == 76
+        assert len(tools) == 101
         by_name = {t["name"]: t for t in tools}
         assert by_name["submit_analysis"]["annotations"]["readOnlyHint"] is False
         assert by_name["api_catalog"]["annotations"]["readOnlyHint"] is True
+        assert all(isinstance(t.get("outputSchema"), dict) and
+                   t["outputSchema"].get("type") == "object" for t in tools)
 
-        # tools/call -> uniform envelope
+        # tools/call -> uniform envelope + structuredContent
         call = _mcp_post(client, {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                   "params": {"name": "api_catalog", "arguments": {}}},
                          token=token, session_id=session_id)
@@ -639,6 +641,8 @@ def test_mcp_http_auth_and_tool_call(tmp_path):
         assert result["isError"] is False
         env = json.loads(result["content"][0]["text"])
         assert env["tool"] == "api_catalog" and env["data"]["total"] == 1
+        assert result["structuredContent"]["tool"] == "api_catalog"
+        assert result["structuredContent"]["data"]["total"] == 1
 
         # invalid args -> isError true + JSON error envelope
         bad = _mcp_post(client, {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
@@ -736,7 +740,7 @@ def test_mcp_read_scope_filters_and_blocks_mutating_tools(tmp_path):
         tl_w = _mcp_post(client, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
                          token=writer, session_id=sid_w)
         names_w = {t["name"] for t in tl_w.json()["result"]["tools"]}
-        assert "submit_analysis" in names_w and len(names_w) == 76
+        assert "submit_analysis" in names_w and len(names_w) == 101
 
 
 def test_mcp_middleware_quota_429(tmp_path):
@@ -767,3 +771,26 @@ def test_check_docs_matches_readme(tmp_path):
     broken = readme.replace("`get_sequence`", "`get_sequence_renamed`")
     assert any("served but not documented" in f or "documented but not served" in f
                for f in check_docs.compare(reg.names(), {"README": broken}))
+    stale_count = readme.replace("**101-tool**", "**96-tool**")
+    assert any("registry has" in f for f in
+               check_docs.compare(reg.names(), {"README": stale_count}))
+
+
+def test_hosted_mcp_help_table_matches_registry(tmp_path):
+    """The public MCP catalog must match tool names and read-only annotations."""
+    import re
+
+    reg, _, _ = _registry(tmp_path)
+    page = ROOT / "src" / "web" / "site" / "help" / "mcp.html"
+    html = page.read_text(encoding="utf-8")
+    block = html.split("<!-- tools:begin -->", 1)[1].split("<!-- tools:end -->", 1)[0]
+    documented = {
+        match.group(1): match.group(2).strip().lower()
+        for match in re.finditer(r"^\|\s*`([^`]+)`\s*\|\s*([^|]+)\|", block, re.M)
+    }
+    tools = {tool.name: tool for tool in reg.tools()}
+
+    assert len(documented) == len(tools) == 101
+    assert set(documented) == set(tools)
+    for name, status in documented.items():
+        assert (status == "yes") == bool(tools[name].read_only), (name, status)

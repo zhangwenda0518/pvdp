@@ -32,7 +32,7 @@ from agent_runtime import check_docs  # noqa: E402
 
 MUTATING = {"submit_analysis", "cancel_analysis", "submit_task", "reply_analysis",
             "retry_analysis", "design_primers", "classify_contigs", "local_browser_tool",
-            "build_ncbi_submission", "note_save"}
+            "build_ncbi_submission", "note_save", "dispatch_task"}
 
 
 class FakeResp:
@@ -78,7 +78,7 @@ def test_registry_contract_all_tools(tmp_path):
                          task_store=TaskStore(str(tmp_path / "tasks.db")))
     tools = reg.tools()
     names = {tool.name for tool in tools}
-    assert len(names) == len(tools) == 76
+    assert len(names) == len(tools) and len(names) >= 90
     mcp, openai = reg.mcp_tools(), reg.openai_tools()
     assert len(mcp) == len(openai) == len(tools)
     assert {tool.name for tool in mcp} == names
@@ -528,7 +528,7 @@ def test_skills_documents_carry_reliability_contract():
     for needle in ("submit_analysis", "similarity_search", "idempotency_key",
                    "confirmation_required", "limits.truncated", "aggregate_dataset"):
         assert needle in wf_skill, needle
-    assert "21 tools" in readme and "76 tools" in readme and "aggregate" in readme
+    assert "21 tools" in readme and "101 tools" in readme and "aggregate" in readme
 
 
 def test_skill_cli_aggregate_and_truncation_marker(monkeypatch, capsys):

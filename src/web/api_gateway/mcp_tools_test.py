@@ -47,7 +47,14 @@ sys.path.insert(0, str(HERE))
 import mcp_tool_examples as examples  # noqa: E402
 
 DEFAULT_API = 'https://plantvirusdb.top/api/v1'
-READ_ONLY_EXEMPT = {'agent_plan', 'agent_run', 'agent_research'}
+# Tools that perform a control-plane action, upload work, run an analysis or
+# generate files. They deliberately publish readOnlyHint=false even where the
+# call is repeatable or only reads a job's status.
+NON_READ_ONLY = {
+    'agent_plan', 'agent_run', 'agent_research',
+    'evolution_temporal_signal', 'evolution_tdrp', 'deeppow_mode_b',
+    'evotempo_drt_xml', 'evotempo_bets',
+}
 
 
 def _clip(value, limit):
@@ -461,7 +468,8 @@ class Runner:
         missing = [t for t in expected if t not in got]
         extra = [t for t in got if t not in expected]
         checks = [
-            ('13 tools registered', len(got) == 13 and not missing and not extra,
+            ('tools registered',
+             len(got) == len(expected) and not missing and not extra,
              'got=%d missing=%s extra=%s' % (len(got), missing, extra)),
             ('tool descriptions present',
              all(len(t.description or '') >= 40 for t in tools.tools),
@@ -469,9 +477,9 @@ class Runner:
                        for t in tools.tools if len(t.description or '') < 40) or 'all ok'),
             ('annotations: read-only set',
              all(t.annotations.readOnlyHint is True for t in tools.tools
-                 if t.name not in READ_ONLY_EXEMPT)
+                 if t.name not in NON_READ_ONLY)
              and all(t.annotations.readOnlyHint is False for t in tools.tools
-                     if t.name in READ_ONLY_EXEMPT),
+                     if t.name in NON_READ_ONLY),
              ', '.join('%s=%s' % (t.name, t.annotations and t.annotations.readOnlyHint)
                        for t in tools.tools)),
             ('6 resources (3 static + 3 templates)',
@@ -519,7 +527,7 @@ def write_report(results, api, elapsed, report_dir):
         '',
         '- API: `%s`' % api,
         '- Result: **%d/%d passed** in %.1fs' % (passed, total, elapsed),
-        '- Coverage: %d tools, %d resources, %d prompts' % (
+        '- Coverage: %d tools, %d resource cases, %d prompt cases' % (
             len(examples.EXAMPLES), len(examples.RESOURCES),
             len(examples.PROMPTS)),
         '',
