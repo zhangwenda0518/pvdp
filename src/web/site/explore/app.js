@@ -10,8 +10,17 @@ try {
 (function () {
   "use strict";
 
-  /* Follow the site-wide language choice (i18n.js stores pvdb_lang). */
+  /* Follow the site-wide language choice (i18n.js stores pvdb_lang; an explicit
+   * ?lang=zh|en query wins, mirroring i18n.js lang()). */
   function isZh() {
+    try {
+      var q = new URLSearchParams(location.search).get("lang");
+      if (q) {
+        q = q.toLowerCase();
+        if (q === "zh" || q === "zh-cn") return true;
+        if (q === "en") return false;
+      }
+    } catch (e) {}
     try { return (localStorage.getItem("pvdb_lang") || "en") === "zh"; }
     catch (e) { return false; }
   }
