@@ -16,7 +16,9 @@ from typing import Any, Dict, List, Optional
 
 from .agent_loop import _build_display, _tool_evidence, verify_answer
 from .citations import CitationRegistry
+from .followups import build_suggested_queries
 from .registry import CallContext
+from .result_summary import summarize_analysis_result, summarize_tool_steps
 
 FAST_PATH_KINDS: Dict[str, Dict[str, Any]] = {
     "virus_profile": {
@@ -211,7 +213,8 @@ def _call_tool(registry: Any, name: str, args: Dict[str, Any], token_id: str = "
 
 
 def run_fast_path(registry: Any, kind: str, query: str, *, token_id: str = "",
-                  trace_id: Optional[str] = None, request_id: Optional[str] = None) -> Dict[str, Any]:
+                  trace_id: Optional[str] = None, request_id: Optional[str] = None,
+                  include_ai_summary: bool = False, llm: Any = None) -> Dict[str, Any]:
     kind = str(kind or "").strip().lower()
     query = str(query or "").strip()
     trace_id = trace_id or uuid.uuid4().hex[:20]
@@ -296,7 +299,7 @@ def run_fast_path(registry: Any, kind: str, query: str, *, token_id: str = "",
     index_build_time = str(data0.get("index_build_time") or "")
     answer_status = ("verified" if verification.get("status") == "passed"
                      else ("warning" if verification.get("status") == "warning" else "unverified"))
-    return {
+    out: Dict[str, Any] = {
         "ok": True,
         "kind": kind,
         "answer": answer,
@@ -328,4 +331,28 @@ def run_fast_path(registry: Any, kind: str, query: str, *, token_id: str = "",
         "elapsed_seconds": round(elapsed_ms / 1000.0, 3),
         "stopped": "final",
         "model": None,
+        "suggested_queries": build_suggested_queries(
+            question=query,
+            answer=answer,
+            steps=steps,
+            hint_kind=kind,
+            subject_hint=query,
+        ),
     }
+    if include_ai_summary and str(answer or "").strip():
+        try:
+            out["ai_summary"] = summarize_analysis_result(
+                llm, question=query, answer=answer, steps=steps, observed=observed)
+        except Exception:
+            out["ai_summary"] = None
+        try:
+            tool_summaries = summarize_tool_steps(
+                llm, question=query, steps=steps, observed=observed)
+            for _step, _summary in zip(steps, tool_summaries):
+                if isinstance(_step, dict) and isinstance(_summary, dict):
+                    _step["tool_summary"] = _summary
+        except Exception:
+            pass
+    else:
+        out["ai_summary"] = None
+    return out
