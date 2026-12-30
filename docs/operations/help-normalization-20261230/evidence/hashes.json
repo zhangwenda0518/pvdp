@@ -1,0 +1,138 @@
+[
+  {
+    "path": "data/site/analysis_tools.json",
+    "before_sha256": "e9cfaf6828dcdabb1a53b9a5256dbf3208826a6d91e28570020f94a2a1e93fb9",
+    "before_bytes": 127170,
+    "after_sha256": "b21b18291a461d154a5cc4e1525900f799c3eb11abed5fd78e5e7cf07c40e0f5",
+    "after_bytes": 126967,
+    "changed": true
+  },
+  {
+    "path": "scripts/build_analysis_docs.py",
+    "before_sha256": "d5e03f95e39e893817f74126f650a49dde4994990f01f83cb91d21aed97b6bbf",
+    "before_bytes": 52351,
+    "after_sha256": "46fb62ef08a34dd6834ee732f050d645a70e28e6387d91f50321375a4c1be03b",
+    "after_bytes": 49814,
+    "changed": true
+  },
+  {
+    "path": "scripts/site_pages.py",
+    "before_sha256": "47d5e62f1f56a77dddcb6b56cb8176c412613d9be93556634c2cc7d4780b3f57",
+    "before_bytes": 54548,
+    "after_sha256": "3ed9acd6f1084ba3ec74c8e06c15e3d0e85168c6c33f07783427772d28206d18",
+    "after_bytes": 54457,
+    "changed": true
+  },
+  {
+    "path": "src/web/site/help/api-tools.html",
+    "before_sha256": "546c9d01c8da1e955e2b26f47d3050a1834721e659befadab20033e19fa7e8bd",
+    "before_bytes": 69911,
+    "after_sha256": "7d40b41f1d20b3a05cd8c1cd0804d8a5fabfa5092f4af74c026f9fe90eb60d14",
+    "after_bytes": 71489,
+    "changed": true
+  },
+  {
+    "path": "src/web/site/help/api.html",
+    "before_sha256": "014fc583d9e0ca7034365d4c8c10a3e085684835f66d3b36aee088413929e61a",
+    "before_bytes": 42522,
+    "after_sha256": "fc2f1443781dd761fd91d5e36cabcf53becfee9105761214d5d6b8e38f0e95ea",
+    "after_bytes": 40132,
+    "changed": true
+  },
+  {
+    "path": "src/web/site/help/explorer.html",
+    "before_sha256": "7271266b326dbc6fde2c257e8135fc09899e22a267ba357743d2c96123531cb7",
+    "before_bytes": 8517,
+    "after_sha256": "26cfa6dfec2440003a61d0e29141d7aa599a330e6032ec7dbf8d0f6d25292951",
+    "after_bytes": 8476,
+    "changed": true
+  },
+  {
+    "path": "src/web/site/help/fold.html",
+    "before_sha256": "bae32749ccfb2940eba21a107c9bc309c412b1391fc92ce3ed086a6e5c34bc30",
+    "before_bytes": 8997,
+    "after_sha256": "76c21918960bbb4754177bc37abe8ea991e47d5db5c8795997275e3794d3fef3",
+    "after_bytes": 10639,
+    "changed": true
+  },
+  {
+    "path": "src/web/site/help/implementation.html",
+    "before_sha256": "b3f770e98c9136781fd950002bdcb00f5bf90f8b31761fb4de4eece482118186",
+    "before_bytes": 73465,
+    "after_sha256": "4d946def8c52e8ab914e989fcd52d24f3c6fc9b9b605e8ab93c7ecd85a29601e",
+    "after_bytes": 47524,
+    "changed": true
+  },
+  {
+    "path": "src/web/site/help/index.html",
+    "before_sha256": "8ea97d504d2c095bc8fbacbe571dd2c5c525988f567a7943a4646044459f27dd",
+    "before_bytes": 128767,
+    "after_sha256": "bb8fe878a13316b3c817a32a34d45f03c7861b1015142c936165a06b3a53767d",
+    "after_bytes": 127728,
+    "changed": true
+  },
+  {
+    "path": "src/web/site/help/mcp.html",
+    "before_sha256": "ae5ac3e61e35c4f15a54533413f094485b320b4bc3a0cf6268b2a392dd33c3d1",
+    "before_bytes": 65329,
+    "after_sha256": "2fc978093c37b9127a4829065008d7b7a61f7c8e69e6c1451f0aaa1cc8028894",
+    "after_bytes": 64853,
+    "changed": true
+  },
+  {
+    "path": "src/web/site/help/orfann.html",
+    "before_sha256": "9c9cebc90f8930ec656fd09d52496855a4376535f0fa48e805963b28e07479a6",
+    "before_bytes": 26879,
+    "after_sha256": "2ff213b341ed21d3ea5b7e943cb4b57de6a684ce8da36d18065c822748aad378",
+    "after_bytes": 26656,
+    "changed": true
+  },
+  {
+    "path": "src/web/site/help/output-formats.html",
+    "before_sha256": "4a658383b11626489684674285cca41fd132031dc575bcecfd8f69cf73e2c10c",
+    "before_bytes": 90334,
+    "after_sha256": "5096110c777a66ad97274f8f3170c10abaf5ee1e60fd32592d0495f0568e5977",
+    "after_bytes": 92960,
+    "changed": true
+  },
+  {
+    "path": "src/web/site/help/parameter-wiki.html",
+    "before_sha256": "1f6fe9ac87a523ae7bacc5dc318a1c8679ec781f2a72f12823d8b8fb11dd2f42",
+    "before_bytes": 90015,
+    "after_sha256": "dbe746df047dbef77908d35f81d6db3ec8089fe306aa53dfdebadf824dd71a37",
+    "after_bytes": 92186,
+    "changed": true
+  },
+  {
+    "path": "src/web/site/help/resources.html",
+    "before_sha256": "65a38fccb0b45a6373d1011ad6567c85ef14e947a13f09282996b57f562f7272",
+    "before_bytes": 83834,
+    "after_sha256": "23a30ded1f2cc1afcca770a25d338650a868ad2a3943ce553637b84cc7ebf4b6",
+    "after_bytes": 82758,
+    "changed": true
+  },
+  {
+    "path": "tests/test_analysis_tools_schema.py",
+    "before_sha256": "42976c79389dc3bd760a7cb168eea6ceca82155f3c1a83f1375491153d2cdcc1",
+    "before_bytes": 30062,
+    "after_sha256": "b7275e8e1b2962459e530d8c6219d5525020a910fa7bfd1c94a322ccaf89d61e",
+    "after_bytes": 30538,
+    "changed": true
+  },
+  {
+    "path": "tests/test_help_implementation.py",
+    "before_sha256": "e1b5519f9ae35cb8fcae1dfd9ad22b27d36f26ad09a86e4208defdc42f141d12",
+    "before_bytes": 11869,
+    "after_sha256": "259ee00f389c5eb9554ea93ac3b44e1927baddf561dd9fad561fbe0c5b6b34e5",
+    "after_bytes": 13114,
+    "changed": true
+  },
+  {
+    "path": "tests/test_help_docs_facts.py",
+    "before_sha256": "a9e32d8e154e6cae23f0d8b7b9d5e4dbfa02b5b787e204656515d9f6de81a192",
+    "before_bytes": 6408,
+    "after_sha256": "0ed7d529be96f110847c8ec58191080e40e805c39acf289ef22bff929afcbcf0",
+    "after_bytes": 10261,
+    "changed": true
+  }
+]

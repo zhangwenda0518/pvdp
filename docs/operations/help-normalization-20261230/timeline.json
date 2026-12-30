@@ -1,0 +1,154 @@
+{
+  "schema": "pvdb-doc-process-timeline/1",
+  "process_id": "help-normalization-20261230",
+  "title": "Help pages normalisation: remove developer/debug/build details from user-facing help pages",
+  "timezone": "+08:00",
+  "recorded_at": "2026-12-30T21:59:51+08:00",
+  "time_sources": "file mtimes of the recorded files, backup directory creation time, git author/committer dates, remote manifest buildTime; windows marked where no exact timestamp exists",
+  "artifacts": {
+    "commit": "8f1b09dee05b7f96edfb40e61dc0bb40067fa36d",
+    "branch": "fix/web-ai-db-connectivity",
+    "remote": "origin ssh://git@ssh.github.com:443/zhangwenda0518/pvdp.git",
+    "server": "root@39.106.101.94",
+    "server_repo": "/opt/plant_virus_db/plant_virus_db_pipeline",
+    "remote_backup": "/opt/plant_virus_db/deploy_backups/20261230_2126_help_norm",
+    "local_prechange_backup": "C:\\\\Users\\\\17711\\\\AppData\\\\Local\\\\Temp\\\\pvdb_help_norm_20261230_205949"
+  },
+  "events": [
+    {
+      "id": "T0",
+      "step": "S0 改前备份 / pre-change snapshot",
+      "time": "2026-12-30T20:59:49+08:00",
+      "precision": "exact",
+      "evidence": "backup directory creation time pvdb_help_norm_20261230_205949 (15 files, 956,053 bytes)",
+      "note": "before/ 快照来源；explorer.html 与 test_help_docs_facts.py 的 before 由证据补全（见 README）"
+    },
+    {
+      "id": "T1",
+      "step": "S1 修改单一事实源与生成器",
+      "time": "2026-12-30T21:04:27+08:00",
+      "window": "2026-12-30T21:04:27+08:00 – 2026-12-30T21:04:42+08:00",
+      "precision": "window",
+      "evidence": "file mtime",
+      "files": {
+        "data/site/analysis_tools.json": "21:04:27",
+        "scripts/build_analysis_docs.py": "21:04:32",
+        "scripts/site_pages.py": "21:04:42"
+      }
+    },
+    {
+      "id": "T2",
+      "step": "S2 重新生成 analysis 帮助页",
+      "time": "2026-12-30T21:04:47+08:00",
+      "final_regenerated_at": "2026-12-30T21:13:41+08:00",
+      "precision": "exact",
+      "evidence": "file mtime of parameter-wiki.html / output-formats.html / api-tools.html (initial 21:04:47, final 21:13:41)",
+      "files": [
+        "src/web/site/help/parameter-wiki.html",
+        "src/web/site/help/output-formats.html",
+        "src/web/site/help/api-tools.html"
+      ]
+    },
+    {
+      "id": "T3",
+      "step": "S3 重写/清理手写帮助页",
+      "time": "2026-12-30T21:06:55+08:00",
+      "window": "2026-12-30T21:06:55+08:00 – 2026-12-30T21:18:40+08:00",
+      "precision": "window",
+      "evidence": "file mtime (final edit per page)",
+      "files": {
+        "src/web/site/help/implementation.html": "21:06:55",
+        "src/web/site/help/api.html": "21:07:14",
+        "src/web/site/help/mcp.html": "21:08:04",
+        "src/web/site/help/fold.html": "21:08:19",
+        "src/web/site/help/resources.html": "21:08:48",
+        "src/web/site/help/index.html": "21:09:36",
+        "src/web/site/help/orfann.html": "21:18:40",
+        "src/web/site/help/explorer.html": "21:18:40"
+      }
+    },
+    {
+      "id": "T4",
+      "step": "S4 更新契约测试（含新增 dev/debug 泄漏扫描）",
+      "time": "2026-12-30T21:14:09+08:00",
+      "window": "2026-12-30T21:14:09+08:00 – 2026-12-30T21:15:48+08:00",
+      "precision": "window",
+      "evidence": "file mtime",
+      "files": {
+        "tests/test_analysis_tools_schema.py": "21:14:09",
+        "tests/test_help_implementation.py": "21:14:57",
+        "tests/test_help_docs_facts.py": "21:15:48"
+      }
+    },
+    {
+      "id": "T5",
+      "step": "S5 质量闸门全绿",
+      "time": null,
+      "window": "2026-12-30T21:18:41+08:00 – 2026-12-30T21:19:45+08:00",
+      "precision": "window",
+      "evidence": "test results recorded in evidence/test_results.md; window bounded by last page edit mtime and git author date"
+    },
+    {
+      "id": "T6",
+      "step": "S6 提交（含 amend 规范化行尾）",
+      "time": "2026-12-30T21:19:45+08:00",
+      "committer_time": "2026-12-30T21:20:14+08:00",
+      "precision": "exact",
+      "evidence": "git show -s --format=%ai/%ci 8f1b09dee0",
+      "commit": "8f1b09dee0",
+      "note": "首次提交 21:19:45（4ae69c3fef），随后把 scripts/build_analysis_docs.py 行尾从 CRLF 规范为 LF 并 amend 为 8f1b09dee0（committer 21:20:14）"
+    },
+    {
+      "id": "T7",
+      "step": "S7 推送到 origin/fix/web-ai-db-connectivity",
+      "time": null,
+      "window": "2026-12-30T21:20:14+08:00 – 2026-12-30T21:22:10+08:00",
+      "precision": "window",
+      "evidence": "git ls-remote origin refs/heads/fix/web-ai-db-connectivity = 8f1b09dee05b…; bounded by commit time and start of remote deployment"
+    },
+    {
+      "id": "T8",
+      "step": "S8a 远端备份 + 部署 11 个帮助页 + 远端重建 manifest-static.json",
+      "time": "2026-12-30T21:22:10+08:00",
+      "completed_at": "2026-12-30T21:23:15+08:00",
+      "precision": "window",
+      "evidence": "remote backup dir /opt/plant_virus_db/deploy_backups/20261230_2126_help_norm (created 21:22–21:23, 11 old pages + DEPLOY_MANIFEST.sha256); remote manifest buildTime 2026-12-30T13:23:15Z, version 202612300093, 436 files, --check OK; each deployed page sha256 matched local",
+      "files": [
+        "api-tools.html",
+        "api.html",
+        "explorer.html",
+        "fold.html",
+        "implementation.html",
+        "index.html",
+        "mcp.html",
+        "orfann.html",
+        "output-formats.html",
+        "parameter-wiki.html",
+        "resources.html"
+      ]
+    },
+    {
+      "id": "T9",
+      "step": "S9 线上验证（首次）",
+      "time": null,
+      "window": "2026-12-30T21:23:15+08:00 – 2026-12-30T21:26:00+08:00",
+      "precision": "window",
+      "evidence": "11 pages HTTP 200 + sha256 == deployed; POST/GET /mcp no token -> 401 with help_url /help/mcp.html#token; /api/v1/openapi.json -> 200 (OpenAPI 3.0.3, 247 paths)"
+    },
+    {
+      "id": "T10",
+      "step": "S9b 线上扩展复核",
+      "time": null,
+      "window": "2026-12-30T21:30:00+08:00 – 2026-12-30T21:50:00+08:00",
+      "precision": "approx",
+      "evidence": "live manifest (version 202612300096) -> 36/36 /help/*.html HTTP 200, sha match, 0 leak hits, 0 stale-count hits; 111 same-origin links all <400; supplementary pytest 107 passed, 1 skipped"
+    },
+    {
+      "id": "T11",
+      "step": "S10 过程备份固化（本目录）",
+      "time": "2026-12-30T21:59:51+08:00",
+      "precision": "exact",
+      "evidence": "docs/operations/help-normalization-20261230/MANIFEST.sha256 + evidence/live_verify.json"
+    }
+  ]
+}

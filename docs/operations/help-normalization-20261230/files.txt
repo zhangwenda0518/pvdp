@@ -1,0 +1,17 @@
+data/site/analysis_tools.json
+scripts/build_analysis_docs.py
+scripts/site_pages.py
+src/web/site/help/api-tools.html
+src/web/site/help/api.html
+src/web/site/help/explorer.html
+src/web/site/help/fold.html
+src/web/site/help/implementation.html
+src/web/site/help/index.html
+src/web/site/help/mcp.html
+src/web/site/help/orfann.html
+src/web/site/help/output-formats.html
+src/web/site/help/parameter-wiki.html
+src/web/site/help/resources.html
+tests/test_analysis_tools_schema.py
+tests/test_help_implementation.py
+tests/test_help_docs_facts.py

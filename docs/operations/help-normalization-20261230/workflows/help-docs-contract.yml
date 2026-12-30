@@ -1,0 +1,59 @@
+# Help docs contract gate.
+# To activate: copy this file to .github/workflows/help-docs-contract.yml and mark
+# the "docs-contract" job as a required status check on the protected branch.
+name: Help docs contract
+
+on:
+  push:
+    paths:
+      - "src/web/site/help/**"
+      - "src/web/site/manifest-static.json"
+      - "data/site/analysis_tools.json"
+      - "scripts/build_analysis_docs.py"
+      - "scripts/build_site_meta.py"
+      - "scripts/site_pages.py"
+      - "scripts/build_static_manifest.py"
+      - "scripts/version_assets.py"
+      - "src/agent/agent_runtime/**"
+      - "tests/test_help_*.py"
+      - "tests/test_analysis_tools_schema.py"
+      - "tests/test_pvdp_public_help.py"
+      - "tests/test_static_manifest.py"
+      - "docs/operations/**"
+  pull_request:
+    paths:
+      - "src/web/site/help/**"
+      - "src/web/site/manifest-static.json"
+      - "data/site/analysis_tools.json"
+      - "scripts/build_analysis_docs.py"
+      - "scripts/build_site_meta.py"
+      - "scripts/site_pages.py"
+      - "scripts/build_static_manifest.py"
+      - "scripts/version_assets.py"
+      - "src/agent/agent_runtime/**"
+      - "tests/test_help_*.py"
+      - "tests/test_analysis_tools_schema.py"
+      - "tests/test_pvdp_public_help.py"
+      - "tests/test_static_manifest.py"
+      - "docs/operations/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docs-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install -r requirements.txt 'pytest>=8,<9' beautifulsoup4 requests
+      - name: Help docs gate
+        run: python docs/operations/help-normalization-20261230/scripts/check_help_docs.py

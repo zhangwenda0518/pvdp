@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title data-i18n="Implementation &amp; Architecture — Plant Virus DB|实现与架构 — 植物病毒数据库">Implementation &amp; Architecture — Plant Virus DB</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;background:#f4f6f8;color:#2c3e50;line-height:1.7}
+.hero{background:linear-gradient(135deg,#134e6f,#2c6e49);color:#fff;padding:38px 24px 30px;text-align:center}
+.hero h1{font-size:28px;margin-bottom:6px;letter-spacing:-.01em}
+.hero p{font-size:14px;opacity:.88;max-width:760px;margin:0 auto}
+.hero-links{display:flex;gap:8px 10px;flex-wrap:wrap;justify-content:center;margin:14px auto 0;max-width:960px}
+.hero-links a{display:inline-block;padding:5px 12px;border:1px solid rgba(255,255,255,.5);border-radius:999px;color:#fff;font-size:12px;text-decoration:none;background:rgba(255,255,255,.08)}
+.hero-links a:hover{background:rgba(255,255,255,.18);text-decoration:none}
+.hero .hero-meta{font-size:11.5px;opacity:.78;margin-top:10px}
+.hero .hero-meta a{color:#fff;text-decoration:underline}
+.wrap{max-width:1100px;margin:0 auto;padding:24px 20px 8px}
+.doc-card{background:#fff;border:1px solid #e3e8ee;border-radius:12px;padding:22px 24px;box-shadow:0 1px 6px rgba(20,60,90,.06);margin:0 0 18px}
+.doc-card > h2{font-size:19px;color:#12324a;margin:0 0 6px;letter-spacing:-.01em}
+.doc-card > h2 .num{display:inline-block;min-width:24px;height:24px;line-height:24px;border-radius:50%;background:#2c6e49;color:#fff;font-size:12px;text-align:center;margin-right:8px;vertical-align:2px;font-weight:700}
+.doc-card h3{font-size:14.5px;color:#1a5276;margin:18px 0 6px}
+.doc-card p{font-size:13.4px;color:#3f5668;margin:7px 0}
+.doc-card .lead{font-size:13.8px;color:#46607a;margin:0 0 12px}
+.doc-card ul,.doc-card ol{margin:8px 0 10px 20px;font-size:13.2px;color:#3f5668}
+.doc-card li{margin:4px 0}
+.doc-card a{color:#1f6fa9;text-decoration:none}
+.doc-card a:hover{text-decoration:underline}
+.doc-card code{background:#eaf2f8;color:#134e6f;padding:1px 5px;border-radius:4px;font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-word}
+.doc-card strong{color:#1c3a50}
+.note{background:#f2f8f4;border:1px solid #d8e7df;border-left:4px solid #2c6e49;border-radius:8px;padding:10px 14px;font-size:12.8px;color:#35566a;margin:12px 0}
+.warn{background:#fff8e8;border:1px solid #efd9a7;border-left:4px solid #c98a12;border-radius:8px;padding:10px 14px;font-size:12.8px;color:#6b5320;margin:12px 0}
+/* pipeline */
+.pipe-steps{list-style:none;margin:12px 0 6px;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;counter-reset:pipe}
+.pipe-steps li{counter-increment:pipe;position:relative;background:#f7fafc;border:1px solid #e1e9ef;border-radius:10px;padding:11px 13px 11px 42px;font-size:12.7px;color:#46607a;line-height:1.6}
+.pipe-steps li::before{content:counter(pipe);position:absolute;left:12px;top:12px;width:21px;height:21px;border-radius:50%;background:#134e6f;color:#fff;font-size:11px;font-weight:700;line-height:21px;text-align:center}
+.pipe-steps li b{display:block;color:#12324a;font-size:13.1px;margin-bottom:2px}
+.pipe-steps li:last-child{grid-column:1 / -1}
+/* architecture figure */
+.arch-figure{margin:12px 0 4px;background:#fff;border:1px solid #dfe8ee;border-radius:12px;padding:12px}
+.arch-scroll{overflow-x:auto}
+.arch-figure svg{display:block;width:100%;height:auto;max-width:1100px;margin:0 auto}
+.arch-figure figcaption{font-size:11.8px;color:#5f7080;line-height:1.6;margin-top:8px}
+.arch-notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px;margin:12px 0 2px}
+.arch-note{background:#f7fafc;border:1px solid #e3e8ee;border-radius:9px;padding:10px 12px;font-size:12.3px;color:#4d6373;line-height:1.55}
+.arch-note b{display:block;color:#1a5276;font-size:12.6px;margin-bottom:2px}
+/* lifecycle */
+.life-steps{list-style:none;margin:10px 0 12px;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px;counter-reset:life}
+.life-steps li{counter-increment:life;background:#f7fafc;border:1px solid #e1e9ef;border-left:3px solid #2c6e49;border-radius:9px;padding:10px 12px;font-size:12.5px;color:#46607a;line-height:1.55}
+.life-steps li b{display:block;color:#12324a;font-size:12.9px;margin-bottom:3px}
+.life-steps li b::before{content:counter(life) ". ";color:#2c6e49}
+/* tables */
+.table-wrap{overflow-x:auto;border:1px solid #e3e8ee;border-radius:10px;margin:10px 0 8px;background:#fff}
+.data-table{width:100%;border-collapse:collapse;font-size:12.2px;line-height:1.55}
+.data-table th,.data-table td{border-top:1px solid #edf1f5;padding:8px 10px;text-align:left;vertical-align:top}
+.data-table thead th{border-top:0;background:#f2f7fb;color:#34495e;font-size:11.3px;letter-spacing:.02em;white-space:nowrap}
+.data-table tbody tr:first-child td{border-top:0}
+.data-table td:first-child{font-weight:600;color:#1a5276}
+.data-table code{font-size:11.2px;background:#f2f6f9;padding:0 4px;border-radius:3px}
+.data-table .new{display:inline-block;font-size:10px;font-weight:700;color:#1c5d39;background:#e8f4ea;border-radius:9px;padding:1px 6px;white-space:nowrap;vertical-align:1px}
+.data-table .tag{display:inline-block;font-size:10px;font-weight:700;color:#134e6f;background:#eef6fb;border-radius:9px;padding:1px 6px;white-space:nowrap}
+.kv-table td:first-child{width:190px;white-space:nowrap}
+/* boundaries */
+.bound-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:10px 0 6px}
+.bound-card{background:#f7fafc;border:1px solid #e3e8ee;border-radius:10px;padding:11px 13px;font-size:12.6px;color:#46607a;line-height:1.6}
+.bound-card b{display:block;color:#12324a;font-size:13px;margin-bottom:3px}
+.bound-card.db{border-top:3px solid #134e6f}
+.bound-card.pred{border-top:3px solid #2c6e49}
+.bound-card.lit{border-top:3px solid #b7791f}
+footer{text-align:center;color:#5f7080;font-size:12px;padding:18px 20px 28px;line-height:1.8}
+footer a{color:#1f6fa9;text-decoration:none}
+footer a:hover{text-decoration:underline}
+@media(max-width:760px){
+  .pipe-steps{grid-template-columns:1fr}
+  .pipe-steps li:last-child{grid-column:auto}
+  .bound-grid{grid-template-columns:1fr}
+  .doc-card{padding:18px 16px}
+  .arch-figure svg{min-width:760px}
+}
+@media(max-width:640px){.hero h1{font-size:23px}.doc-card > h2{font-size:17px}}
+@media print{
+  #pvdb-nav,.hero-links,.ai-launcher,.pvdb-ai,.pvdb-assistant,.pvdb-assistant-launcher{display:none!important}
+  body{background:#fff}
+  .wrap{max-width:100%;padding:0}
+  .doc-card{box-shadow:none;break-inside:avoid;border-color:#cfd8e0}
+  .arch-figure svg{min-width:0}
+}
+</style>
+
+
+
+<link rel="stylesheet" href="/lib/resources-suite.css?v=c96f44118fcf">
+<link rel="stylesheet" href="/lib/guide-suite.css?v=6a35ee173f8a">
+<!--#[site-meta] generated by scripts/build_site_meta.py -- edits inside will be overwritten -->
+<link rel="canonical" href="https://plantvirusdb.top/help/implementation.html">
+<meta name="description" content="How PVDP is organized: the data pipeline, public services, task workflow, browser-local tools and reproducibility notes.">
+<meta property="og:site_name" content="Plant Virus Database Platform">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Implementation &amp; Architecture — PVDP">
+<meta property="og:description" content="How PVDP is organized: the data pipeline, public services, task workflow, browser-local tools and reproducibility notes.">
+<meta property="og:url" content="https://plantvirusdb.top/help/implementation.html">
+<meta property="og:image" content="https://plantvirusdb.top/assets/og/pvdp-default.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Plant Virus Database Platform">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Implementation &amp; Architecture — PVDP">
+<meta name="twitter:description" content="How PVDP is organized: the data pipeline, public services, task workflow, browser-local tools and reproducibility notes.">
+<meta name="twitter:image" content="https://plantvirusdb.top/assets/og/pvdp-default.png">
+<meta name="twitter:image:alt" content="Plant Virus Database Platform">
+<link rel="alternate" hreflang="en" href="https://plantvirusdb.top/help/implementation.html?lang=en">
+<link rel="alternate" hreflang="zh-CN" href="https://plantvirusdb.top/help/implementation.html?lang=zh">
+<link rel="alternate" hreflang="x-default" href="https://plantvirusdb.top/help/implementation.html">
+<meta name="theme-color" content="#1a5276">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "WebPage",
+   "name": "Implementation & Architecture — PVDP",
+   "url": "https://plantvirusdb.top/help/implementation.html",
+   "description": "How PVDP is organized: the data pipeline, public services, task workflow, browser-local tools and reproducibility notes.",
+   "inLanguage": [
+    "en",
+    "zh-CN"
+   ],
+   "isPartOf": {
+    "@type": "WebSite",
+    "name": "Plant Virus Database Platform",
+    "url": "https://plantvirusdb.top/"
+   },
+   "publisher": {
+    "@type": "Organization",
+    "name": "Plant Virus Database Platform",
+    "url": "https://github.com/zhangwenda0518/plant_virus_db_pipeline"
+   },
+   "alternateName": "实现与架构 — PVDP"
+  }
+ ]
+}
+</script>
+<!--#[/site-meta]-->
+</head>
+<body class="resources-suite guide-suite">
+<script src="/lib/site-nav.js?v=5a02d12ba383"></script>
+<script src="/i18n.js?v=9"></script>
+
+<header class="resource-head"><h1 data-i18n="Implementation &amp; Architecture|实现与架构">Implementation &amp; Architecture</h1>
+  <p data-i18n="How data, services and browser-local tools fit together.|数据、服务与浏览器本地工具如何协同工作。">How data, services and browser-local tools fit together.</p></header><nav class="resource-tabs guide-tabs" aria-label="Guides" data-i18n-aria="Guides|指南"><a href="/help/" data-i18n="Help|帮助中心">Help</a><a href="/help/#quickstart" data-i18n="Quick Start|快速入门">Quick Start</a><a href="/help/parameter-wiki.html" data-i18n="Parameter Wiki|参数百科">Parameter Wiki</a><a href="/help/output-formats.html" data-i18n="Output Formats|输出格式">Output Formats</a><a href="/help/implementation.html" data-i18n="Implementation &amp; Architecture|实现与架构" aria-current="page">Implementation &amp; Architecture</a></nav><div class="wrap"><div class="guide-links"><a href="/help/api-tools.html" data-i18n="API &amp; Tools|API 与工具">API &amp; Tools</a></div><p class="hero-meta"><span data-i18n="Last updated 2026-12-30|最后更新 2026-12-30">Last updated 2026-12-30</span> · <a href="/help/#numbers">Counting conventions</a> · <a href="/help/#methods">Methods, limitations &amp; citation</a></p>
+
+  <!-- ===================== 1. DATA PIPELINE ===================== -->
+  <section class="doc-card" id="pipeline">
+    <h2><span class="num">1</span><span data-i18n="Data pipeline|数据流水线">Data pipeline</span></h2>
+    <p class="lead" data-i18n="PVDP is built as a staged, checkpointed pipeline that turns public sequence and host records into the curated reference layers, indexes and evidence surfaces published on this site. Visitors use the resulting website, API and analysis tools; they do not run the pipeline themselves.|PVDP 采用分阶段、支持检查点的流水线，把公开序列与宿主记录整理为本站发布的参考数据层、索引与证据视图。访问者直接使用构建产物——网站、API 与分析工具，无需自行运行流水线。">PVDP is built as a staged, checkpointed pipeline that turns public sequence and host records into the curated reference layers, indexes and evidence surfaces published on this site. Visitors use the resulting website, API and analysis tools; they do not run the pipeline themselves.</p>
+    <ol class="pipe-steps">
+      <li><b data-i18n="Acquisition &amp; host metadata|数据采集与宿主元数据">Acquisition &amp; host metadata</b><span data-i18n="Collect public sources — NCBI GenBank/RefSeq, ICTV VMR MSL41, KEGG Virus-Host DB, NCBI Taxonomy, EPPO, WUR and curated literature or registry layers — then integrate host metadata and resolve plant-host accessions.|采集公开来源——NCBI GenBank/RefSeq、ICTV VMR MSL41、KEGG Virus-Host DB、NCBI Taxonomy、EPPO、WUR 以及人工整理的文献与名录数据——再整合宿主元数据并解析植物宿主登录号。">Collect public sources — NCBI GenBank/RefSeq, ICTV VMR MSL41, KEGG Virus-Host DB, NCBI Taxonomy, EPPO, WUR and curated literature or registry layers — then integrate host metadata and resolve plant-host accessions.</span></li>
+      <li><b data-i18n="Sequences, cleaning &amp; clustering|序列、清洗与聚类">Sequences, cleaning &amp; clustering</b><span data-i18n="Resolve accessions, extract sequences, apply length, contamination and quality filters, then deduplicate and cluster to produce the clustered reference, non-redundant reference, species-representative and full sequence and metadata layers.|解析登录号、提取序列、按长度、污染与质量过滤，再去重并聚类，得到聚类参考集、非冗余参考集、物种代表序列以及完整序列与元数据层。">Resolve accessions, extract sequences, apply length, contamination and quality filters, then deduplicate and cluster to produce the clustered reference, non-redundant reference, species-representative and full sequence and metadata layers.</span></li>
+      <li><b data-i18n="Downstream classifier databases|下游分类器数据库">Downstream classifier databases</b><span data-i18n="Derive 17 downstream classifier and reference databases (k-mer, alignment, protein and quantification tools such as Identify, BLAST, DIAMOND, MMseqs2 and Kraken2) from the curated reference set.|从整理后的参考集派生 17 个下游分类与参考数据库，覆盖 k-mer、比对、蛋白与定量工具（如 Identify、BLAST、DIAMOND、MMseqs2、Kraken2）。">Derive 17 downstream classifier and reference databases (k-mer, alignment, protein and quantification tools such as Identify, BLAST, DIAMOND, MMseqs2 and Kraken2) from the curated reference set.</span></li>
+      <li><b data-i18n="Static data, coverage &amp; evidence assets|静态数据、覆盖与证据资源">Static data, coverage &amp; evidence assets</b><span data-i18n="Publish TSV, FASTA and JSON datasets together with taxonomy and phylogeny trees, coverage matrices, evidence records, literature and module indexes.|发布 TSV、FASTA 与 JSON 数据集，以及分类与系统发育树、覆盖矩阵、证据记录、文献与模块索引。">Publish TSV, FASTA and JSON datasets together with taxonomy and phylogeny trees, coverage matrices, evidence records, literature and module indexes.</span></li>
+      <li><b data-i18n="Site &amp; API publication|站点与 API 发布">Site &amp; API publication</b><span data-i18n="Pages, API datasets and tool indexes can be refreshed at different times. Compare the source and date for each collection; see Updates and counting rules.|页面、API 数据集与工具索引的刷新时间可能不同。请对照每个数据系列的来源与日期，详见更新历史与统计口径。">Pages, API datasets and tool indexes can be refreshed at different times. Compare the source and date for each collection; see Updates and counting rules.</span></li>
+    </ol>
+    <div class="note"><b data-i18n="Counts and versions.|计数与版本。">Counts and versions.</b> <span data-i18n="A data version identifies a pipeline release, not every collection or a published paper. A missing row is not a negative finding.|数据版本标识一次流水线发布，不代表每个数据系列或已发表论文的版本。缺少记录并不等于否定结果。">A data version identifies a pipeline release, not every collection or a published paper. A missing row is not a negative finding.</span> <a href="/help/#numbers">Counting conventions</a> · <a href="/help/#methods">Methods</a> · <a href="/statistics/">Statistics</a> · <a href="/statistics/coverage/">Coverage</a> · <a href="/help/releases.html">Updates and counting rules</a></div>
+    <p style="font-size:12.3px;color:#5f7080">Related entry points: <a href="/statistics/">Usage statistics</a> · <a href="/examples/">Worked examples and example outputs</a> · <a href="/help/api.html">REST API v1</a> · <a href="/help/#methods">Methods</a>.</p>
+  </section>
+
+  <!-- ===================== 2. ARCHITECTURE ===================== -->
+  <section class="doc-card" id="architecture">
+    <h2><span class="num">2</span><span data-i18n="How the platform is organized|平台如何组织">How the platform is organized</span></h2>
+    <p class="lead" data-i18n="The public website is delivered over HTTPS. Reference pages and datasets are served directly; server-side analysis tools run as separate services behind the platform routes; browser-local tools run entirely on your device and never upload your input.|公开网站通过 HTTPS 访问。参考页面与数据集直接提供；服务器端分析工具作为独立服务运行在平台路由之后；浏览器本地工具完全在你的设备上运行，绝不上传输入内容。">The public website is delivered over HTTPS. Reference pages and datasets are served directly; server-side analysis tools run as separate services behind the platform routes; browser-local tools run entirely on your device and never upload your input.</p>
+
+    <figure class="arch-figure">
+      <div class="arch-scroll">
+      <svg viewBox="0 0 1000 380" width="100%" role="img" aria-labelledby="arch-title arch-desc" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif">
+        <title id="arch-title">Plant Virus Database Platform overview</title>
+        <desc id="arch-desc">A visitor's browser connects over HTTPS to the Plant Virus Database Platform. The platform provides static data and documentation, REST API v1, analysis jobs tracked in the Task Center, and the AI assistant with hosted MCP. These services read from one curated data snapshot. Browser-local tools run on the visitor's device without uploading input.</desc>
+        <defs>
+          <marker id="arch-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#1f6b4a"/>
+          </marker>
+        </defs>
+
+        <rect x="20" y="32" width="220" height="316" rx="14" fill="#f7fafc" stroke="#cbd8e2" stroke-width="1.5"/>
+        <text x="130" y="58" text-anchor="middle" font-size="15" font-weight="700" fill="#12324a">Your browser</text>
+        <text x="130" y="86" text-anchor="middle" font-size="11.5" fill="#3f5668">Website pages · Help &amp; docs</text>
+        <text x="130" y="106" text-anchor="middle" font-size="11.5" fill="#3f5668">Analysis workbench</text>
+        <text x="130" y="126" text-anchor="middle" font-size="11.5" fill="#3f5668">Task Center</text>
+        <text x="130" y="146" text-anchor="middle" font-size="11.5" fill="#3f5668">AI assistant</text>
+
+        <rect x="36" y="168" width="188" height="164" rx="12" fill="#eef8f1" stroke="#2c6e49" stroke-width="1.4" stroke-dasharray="5 4"/>
+        <text x="130" y="190" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1e5b3b">Browser-local tools</text>
+        <text x="130" y="212" text-anchor="middle" font-size="11" fill="#35566a">Consensus · SDT</text>
+        <text x="130" y="231" text-anchor="middle" font-size="11" fill="#35566a">Phylogeny · WALRUS</text>
+        <text x="130" y="256" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1e5b3b">Runs on your device</text>
+        <text x="130" y="276" text-anchor="middle" font-size="10.5" fill="#4d6373">No upload · no server compute</text>
+        <text x="130" y="300" text-anchor="middle" font-size="10.5" fill="#4d6373">Your input stays local</text>
+
+        <line x1="244" y1="182" x2="288" y2="182" stroke="#1f6b4a" stroke-width="2" marker-end="url(#arch-arrow)"/>
+        <text x="267" y="168" text-anchor="middle" font-size="10.5" fill="#1f6b4a">HTTPS</text>
+
+        <rect x="294" y="32" width="420" height="316" rx="14" fill="#f2f8f4" stroke="#bfd8c8" stroke-width="1.5"/>
+        <text x="504" y="58" text-anchor="middle" font-size="15" font-weight="700" fill="#12324a">Plant Virus Database Platform</text>
+
+        <rect x="312" y="78" width="186" height="96" rx="10" fill="#ffffff" stroke="#cfe0d5"/>
+        <text x="405" y="100" text-anchor="middle" font-size="12" font-weight="700" fill="#1a5276">Static data &amp; docs</text>
+        <text x="405" y="122" text-anchor="middle" font-size="10.5" fill="#3f5668">Reference pages · Help</text>
+        <text x="405" y="141" text-anchor="middle" font-size="10.5" fill="#3f5668">Downloadable datasets</text>
+        <text x="405" y="160" text-anchor="middle" font-size="10.5" fill="#3f5668">Coverage &amp; evidence</text>
+
+        <rect x="510" y="78" width="186" height="96" rx="10" fill="#ffffff" stroke="#cfe0d5"/>
+        <text x="603" y="100" text-anchor="middle" font-size="12" font-weight="700" fill="#1a5276">REST API v1</text>
+        <text x="603" y="122" text-anchor="middle" font-size="10.5" fill="#3f5668">Read-only dataset access</text>
+        <text x="603" y="141" text-anchor="middle" font-size="10.5" fill="#3f5668">OpenAPI specification</text>
+        <text x="603" y="160" text-anchor="middle" font-size="10.5" fill="#3f5668">Bulk downloads</text>
+
+        <rect x="312" y="190" width="186" height="96" rx="10" fill="#ffffff" stroke="#cfe0d5"/>
+        <text x="405" y="212" text-anchor="middle" font-size="12" font-weight="700" fill="#1a5276">Analysis jobs</text>
+        <text x="405" y="234" text-anchor="middle" font-size="10.5" fill="#3f5668">Submit · queue · run</text>
+        <text x="405" y="253" text-anchor="middle" font-size="10.5" fill="#3f5668">Track in Task Center</text>
+        <text x="405" y="272" text-anchor="middle" font-size="10.5" fill="#3f5668">Download results</text>
+
+        <rect x="510" y="190" width="186" height="96" rx="10" fill="#ffffff" stroke="#cfe0d5"/>
+        <text x="603" y="212" text-anchor="middle" font-size="12" font-weight="700" fill="#1a5276">AI assistant &amp; MCP</text>
+        <text x="603" y="234" text-anchor="middle" font-size="10.5" fill="#3f5668">In-product assistant</text>
+        <text x="603" y="253" text-anchor="middle" font-size="10.5" fill="#3f5668">Hosted MCP service</text>
+        <text x="603" y="272" text-anchor="middle" font-size="10.5" fill="#3f5668">101 tools, cited sources</text>
+
+        <line x1="718" y1="182" x2="762" y2="182" stroke="#1f6b4a" stroke-width="2" marker-end="url(#arch-arrow)"/>
+        <text x="741" y="168" text-anchor="middle" font-size="10.5" fill="#1f6b4a">reads</text>
+
+        <rect x="768" y="32" width="212" height="316" rx="14" fill="#eef4fb" stroke="#c6d6e8" stroke-width="1.5"/>
+        <text x="874" y="58" text-anchor="middle" font-size="15" font-weight="700" fill="#12324a">Curated data snapshot</text>
+        <text x="788" y="88" font-size="11.5" fill="#35566a">· Reference sequences</text>
+        <text x="788" y="110" font-size="11.5" fill="#35566a">· Taxonomy &amp; hosts</text>
+        <text x="788" y="132" font-size="11.5" fill="#35566a">· Primers &amp; structures</text>
+        <text x="788" y="154" font-size="11.5" fill="#35566a">· Literature &amp; evidence</text>
+        <text x="788" y="176" font-size="11.5" fill="#35566a">· Regulatory status</text>
+        <text x="788" y="198" font-size="11.5" fill="#35566a">· Analysis tools &amp; docs</text>
+        <text x="874" y="252" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1a5276">One curated release</text>
+        <text x="874" y="273" text-anchor="middle" font-size="10.5" fill="#4d6373">shown as its data version</text>
+        <text x="874" y="292" text-anchor="middle" font-size="10.5" fill="#4d6373">on result pages and manifests</text>
+      </svg>
+      </div>
+      <figcaption data-i18n="Figure 1. How visitors reach PVDP. Website pages and public APIs are served over HTTPS; analysis services run behind the platform; browser-local tools execute in your browser without uploading data.|图 1. 访问者如何使用 PVDP。网站页面与公开 API 通过 HTTPS 提供；分析服务运行在平台后端；浏览器本地工具在你的浏览器中执行，不上传数据。">Figure 1. How visitors reach PVDP. Website pages and public APIs are served over HTTPS; analysis services run behind the platform; browser-local tools execute in your browser without uploading data.</figcaption>
+    </figure>
+
+    <div class="arch-notes">
+      <div class="arch-note"><b>One snapshot, several entry points.</b> Website pages, REST API, hosted MCP and the in-product assistant read the same curated data snapshot, so counts agree across entry points.</div>
+      <div class="arch-note"><b>Read-only reference, explicit actions.</b> Browsing, querying and downloading reference data never changes it. Anything that creates a job, submits data or changes workspace state is an explicit action tied to your workspace.</div>
+      <div class="arch-note"><b>Browser-local by design.</b> Consensus calling, SDT, phylogenetics and WALRUS run entirely in the browser. Your reads and FASTA stay on your device, and results are downloaded directly.</div>
+    </div>
+  </section>
+
+  <!-- ===================== 3. JOB LIFECYCLE ===================== -->
+  <section class="doc-card" id="jobs">
+    <h2><span class="num">3</span><span data-i18n="Job lifecycle &amp; Task Center|任务生命周期与任务中心">Job lifecycle &amp; Task Center</span></h2>
+    <p class="lead" data-i18n="Server-side analysis tools follow one shared workflow: submit, queue and run, check status and progress, then open or download results. Task Center gathers your jobs across tools in one place.|服务器端分析工具遵循统一流程：提交、排队运行、查看状态与进度，最后打开或下载结果。任务中心集中显示你在各个工具中的任务。">Server-side analysis tools follow one shared workflow: submit, queue and run, check status and progress, then open or download results. Task Center gathers your jobs across tools in one place.</p>
+    <ol>
+      <li><b data-i18n="Submit|提交">Submit</b> — <span data-i18n="A tool page or the analysis workbench sends your input and parameters to the service. You receive a job ID, and the job is recorded in your workspace.|工具页面或分析工作台把输入与参数发送给服务。你会获得一个任务 ID，任务同时记录在你的工作区中。">A tool page or the analysis workbench sends your input and parameters to the service. You receive a job ID, and the job is recorded in your workspace.</span></li>
+      <li><b data-i18n="Queue &amp; run|排队与运行">Queue &amp; run</b> — <span data-i18n="The job waits in a queue and moves through queued, running and completed, error or cancelled. Legacy aliases such as done and failed are normalized to the same states.|任务在队列中等待，状态依次为排队、运行中，以及完成、出错或已取消。done、failed 等旧写法会归一到相同状态。">The job waits in a queue and moves through queued, running and completed, error or cancelled. Legacy aliases such as done and failed are normalized to the same states.</span></li>
+      <li><b data-i18n="Status &amp; progress|状态与进度">Status &amp; progress</b> — <span data-i18n="Open Task Center or follow the job in its tool page. Enter the job ID in Task Center lookup to see status, service, title, message and the result link while active jobs refresh automatically.|打开任务中心或在工具页面跟踪任务。在任务中心输入任务 ID 可查看状态、所属服务、标题、消息与结果链接，进行中的任务会自动刷新。">Open Task Center or follow the job in its tool page. Enter the job ID in Task Center lookup to see status, service, title, message and the result link while active jobs refresh automatically.</span></li>
+      <li><b data-i18n="Results &amp; download|结果与下载">Results &amp; download</b> — <span data-i18n="Completed jobs expose result files or a ZIP bundle from their job page. Analysis jobs include summary.tsv, blocks.json, manifest.json, uncertain/ and download.zip; see Output Formats for file definitions.|完成的任务会在任务页提供结果文件或 ZIP 包。分析任务包含 summary.tsv、blocks.json、manifest.json、uncertain/ 与 download.zip；文件定义见输出格式。">Completed jobs expose result files or a ZIP bundle from their job page. Analysis jobs include summary.tsv, blocks.json, manifest.json, uncertain/ and download.zip; see Output Formats for file definitions.</span> <a href="/help/output-formats.html">Output Formats</a>.</li>
+    </ol>
+
+    <h3>What a task record contains</h3>
+    <table>
+      <thead><tr><th>Field</th><th>What it tells you</th></tr></thead>
+      <tbody>
+        <tr><td>Task ID and service</td><td>A unique identifier and the tool that created the job (for example taxablast, evolution, identify, primer, orf, ncbi or analyze).</td></tr>
+        <tr><td>Owner</td><td>The browser workspace or signed-in account that owns the job. Access checks use that account or the browser workspace identity.</td></tr>
+        <tr><td>Title, status, message</td><td>Display label, normalized state and short status or error text shown in Task Center and result polling.</td></tr>
+        <tr><td>Result link and sharing</td><td>A deep link back to the tool result, and whether the result can be opened across browsers. Sharing is enabled only for results that are public by design, such as TaxaBLAST jobs.</td></tr>
+        <tr><td>Timestamps and metadata</td><td>Creation and update times plus tool-specific details such as version, parameters, progress and manifest information.</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Example endpoints and deep links</h3>
+    <table>
+      <thead><tr><th>Endpoint or link</th><th>Purpose</th></tr></thead>
+      <tbody>
+        <tr><td><code>GET /task-center/api/lookup?jobID=&lt;id&gt;</code></td><td>Resolve a Job ID to task metadata and its tool or result link; used by Task Center while a job is active.</td></tr>
+        <tr><td><code>GET /task-center/api/queue</code></td><td>Public queue snapshot: tool, masked Job ID, state and waiting time, with no private input content.</td></tr>
+        <tr><td><code>POST /analyze/api/jobs</code></td><td>Create an asynchronous analysis job (request body up to 3 MB).</td></tr>
+        <tr><td><code>GET /analyze/api/jobs/&lt;id&gt;</code></td><td>Read status, progress, parameters and manifest for an analysis job.</td></tr>
+        <tr><td><code>GET /analyze/api/jobs/&lt;id&gt;/result</code></td><td>Structured result payload used by the Analyze result view and the Task Center Open result link; <code>download.zip</code> returns the output bundle.</td></tr>
+        <tr><td><code>POST /taxablast/api/jobs</code></td><td>Submit a TaxaBLAST job (up to 520 MB per request). Status and results: <code>/taxablast/api/jobs/&lt;job_id&gt;</code>.</td></tr>
+        <tr><td><code>POST /tools/evolution/api/submit</code></td><td>Submit a Virus-Evolution / VGV alignment job; poll <code>/tools/evolution/api/jobs/&lt;id&gt;</code>.</td></tr>
+        <tr><td><code>/task-center/?jobID=&lt;id&gt;</code></td><td>Task Center Job ID lookup: status, service, title, message and Open or Copy links; active jobs refresh automatically.</td></tr>
+        <tr><td><code>/task-center/</code></td><td>All jobs for this browser or account across tools, with filters and public share links.</td></tr>
+        <tr><td><code>/analyze/</code></td><td>Four-step analysis wizard backed by the published tool catalog; submits jobs to <code>/analyze/api/jobs</code>.</td></tr>
+        <tr><td><code>/statistics/</code></td><td>Aggregate usage statistics computed on the server, without third-party trackers.</td></tr>
+      </tbody>
+    </table>
+    <div class="note"><b>Retention.</b> Most job artifacts are kept for a limited period (generally up to three days; some tools keep shorter or longer as stated on their page). A job URL does not extend retention. See the <a href="/privacy.html#retention">retention policy</a>.</div>
+  </section>
+
+  <!-- ===================== 4. MODULE MAP ===================== -->
+  <section class="doc-card" id="module-map">
+    <h2><span class="num">4</span><span data-i18n="Module &amp; service map|模块与服务一览">Module &amp; service map</span></h2>
+    <p class="lead" data-i18n="Each public route maps to a reference view, a read-only API or an analysis tool. The table summarizes what each part of the platform offers and how to reach it.|每个公开路由对应一个参考视图、只读 API 或分析工具。下表概述平台各部分提供的内容与访问方式。">Each public route maps to a reference view, a read-only API or an analysis tool. The table summarizes what each part of the platform offers and how to reach it.</p>
+    <div class="detail-scroll" tabindex="0"><table>
+      <thead><tr><th>Service or module</th><th>Route</th><th>What it offers</th><th>Good to know</th></tr></thead>
+      <tbody>
+        <tr><td>Static docs &amp; Help</td><td><code>/</code>, <code>/help/</code>, <code>/reference/</code>, <code>/statistics/coverage/</code>, <code>/evidence/</code>, <code>/numbers.html</code></td><td>Reference pages, help guides, coverage and evidence views, plus downloadable HTML, TSV, JSON and FASTA files.</td><td>Public pages are read-only and always show the current published snapshot.</td></tr>
+        <tr><td>REST API v1</td><td><code>/api/v1/</code>, <code>/api/v1/openapi.json</code></td><td>Read-only JSON access to curated datasets, sequence residues, grouped aggregates and the OpenAPI specification.</td><td><code>GET</code> only; 120 requests per minute per IP; open CORS for browser apps.</td></tr>
+        <tr><td>Task Center</td><td><code>/task-center/</code>, <code>/account/</code></td><td>One view of your jobs across tools, with status lookup, filters and public share links.</td><td>Jobs are visible to the browser workspace or account that created them.</td></tr>
+        <tr><td>Analyze workbench</td><td><code>/analyze/</code>, <code>/analyze/api/</code>, <code>/task-center/?jobID=</code></td><td>Four-step wizard to choose a workflow or tool, enter FASTA, adjust parameters and receive a structured report.</td><td>Outputs <code>summary.tsv</code>, <code>blocks.json</code>, <code>manifest.json</code>, <code>uncertain/</code> and <code>download.zip</code>; request body up to 3 MB.</td></tr>
+        <tr><td>Virus-Evolution / VGV</td><td><code>/tools/evolution/</code>, <code>/tools/evolution/api/</code>, <code>/tools/vgv/api/</code></td><td>Multiple alignment, phylogenetic trees, evolutionary analysis and optional dating or migration.</td><td>Accepts accessions, FASTA or a pre-aligned bundle; returns aligned FASTA, tree and bundle files.</td></tr>
+        <tr><td>TaxaBLAST</td><td><code>/taxablast/</code></td><td>Similarity search against the ICTV VMR MSL41 reference library with lineage and segment details.</td><td>Public jobs can be shared by link; retention is 3 days and at most 200 jobs.</td></tr>
+        <tr><td>Virus-Identify (Identify)</td><td><code>/identify/</code></td><td>Contig and read classification with k-mer assignment plus CDD, BLASTN, BLASTX, TaxaBLAST and primer tabs.</td><td>Upload limit is 100 MB; classifications are best matches to the reference database.</td></tr>
+        <tr><td>ORF &amp; Protein Annotation</td><td><code>/orfann/</code>, <code>/reference/protein/</code>, <code>/protein_annotation/</code></td><td>Six-frame ORF prediction and evidence-tier functional annotation against a curated protein reference library.</td><td>Evidence tiers E0–E7 express annotation strength, not experimental proof.</td></tr>
+        <tr><td>Detection Primers</td><td><code>/primers/</code>, legacy <code>/api/</code>, <code>/species/</code>, <code>/primer/</code></td><td>Search and detail pages for detection primers plus online LAMP and primer design.</td><td>Primer candidates are computational designs and require laboratory validation.</td></tr>
+        <tr><td>Knowledge RAG</td><td><code>/knowledge/</code></td><td>Question answering over DPV, ICTV, ViroidDB, papers and country regulations, with cited passages.</td><td>Answers are grounded in retrieved passages; check the cited source before relying on an answer.</td></tr>
+        <tr><td>Literature Tracker</td><td><code>/literature/</code></td><td>PubMed, bioRxiv, Crossref and OpenAlex tracking, AI summaries and daily or weekly digests.</td><td>Summaries are navigational aids; always verify against the primary paper.</td></tr>
+        <tr><td>PV-miRNA (PAMIRDB)</td><td><code>/pamirdb/</code></td><td>miRNA–virus interaction search, detail pages and network exploration.</td><td>Predictions are hypotheses for experimental follow-up.</td></tr>
+        <tr><td>Protein structures &amp; docking</td><td><code>/structures3d/</code>, <code>/docking-api/</code>, <code>/structure-api/</code></td><td>Structure atlas and 3D viewer, homology structure retrieval and molecular docking.</td><td>Models and poses are computational predictions.</td></tr>
+        <tr><td>Explore &amp; virus profiles</td><td><code>/explore/</code>, <code>/viruspage/</code></td><td>Dimension charts for country, time, host, genome, symptom, vector and more, plus single-virus dossiers.</td><td>Older <code>/explorer/</code> addresses redirect to the current pages.</td></tr>
+        <tr><td>Browser-local WASM tools</td><td><code>/tools/wasm-consensus/</code>, <code>/tools/sdt/</code>, <code>/tools/phylo/</code>, <code>/tools/walrus/</code></td><td>Consensus calling, species demarcation, phylogenetic trees and read extraction running in the browser.</td><td>No upload and no server compute; input stays on your device and results are downloaded there.</td></tr>
+        <tr><td>AI assistant &amp; hosted MCP</td><td><code>/agent/</code>, <code>/mcp</code>, <code>/api/agent/</code></td><td>A 101-tool catalog shared by the in-product assistant and external MCP clients, covering data queries, literature and task submission.</td><td>Personal tokens, scopes and quotas apply; see <a href="/help/mcp.html">Hosted MCP</a> and <a href="/help/agent-privacy.html">AI and agent privacy</a>.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- ===================== 5. AI ASSISTANT & HOSTED MCP ===================== -->
+  <section class="doc-card" id="agent-runtime">
+    <h2><span class="num">5</span><span data-i18n="AI assistant &amp; hosted MCP|AI 助手与托管 MCP">AI assistant &amp; hosted MCP</span></h2>
+    <p class="lead" data-i18n="The same curated data and analysis tools power the in-product assistant and the hosted MCP service for external AI clients. Both expose 101 tools with consistent provenance, limits and confirmation rules.|站内 AI 助手与面向外部 AI 客户端的托管 MCP 服务使用同一套数据与分析工具，均提供 101 个工具，并遵循一致的来源、限制与确认规则。">The same curated data and analysis tools power the in-product assistant and the hosted MCP service for external AI clients. Both expose 101 tools with consistent provenance, limits and confirmation rules.</p>
+    <div class="detail-scroll" tabindex="0"><table>
+      <thead><tr><th>Component</th><th>What it does</th><th>What you should know</th></tr></thead>
+      <tbody>
+        <tr><td>Tool catalog</td><td>101 tools covering datasets, sequences, taxonomy, literature, viral profiles, similarity search and analysis jobs.</td><td>Read-only tools run automatically. Tools that submit, modify or dispatch work require explicit confirmation in the assistant or a write-scoped personal token for MCP.</td></tr>
+        <tr><td>Hosted MCP</td><td><code>/mcp</code> is an MCP over Streamable HTTP endpoint for Claude Code, Codex, Cursor and other compatible clients.</td><td>Personal tokens start with <code>pvdb_ak_...</code>, expire after 90 days by default, can be revoked at any time and have a daily response quota. See <a href="/help/mcp.html">Hosted MCP</a>.</td></tr>
+        <tr><td>Response envelope</td><td>Every tool result reports its source, snapshot date, retrieval time, returned rows or truncation, and notes; errors return a code, message and help link.</td><td><code>null</code> means unknown, never zero. Lists may be trimmed at the size cap with an explicit truncation flag.</td></tr>
+        <tr><td>Analysis tasks</td><td>Tools can submit and track Analyze, TaxaBLAST, Virus-Evolution and folding jobs using the same task lifecycle as the website.</td><td>Status is one of queued, working, completed, failed or cancelled. Retries can reuse an idempotency key safely.</td></tr>
+        <tr><td>Similarity search</td><td>Asynchronous TaxaBLAST search for 1–50 nucleotide or protein sequences, with paged hits and lineage details.</td><td>Results are kept for 7 days; the hit count is reported as unknown until the search finishes.</td></tr>
+        <tr><td>Skills and context</td><td>Built-in skills plus owner-scoped custom skills add guidance; an optional tool allow-list restricts what the assistant may call. Long conversations are summarized to stay within context.</td><td>Skills are supplementary guidance and never override confirmation, permissions or limits.</td></tr>
+        <tr><td>In-product assistant</td><td>Available on the website and in the standalone workbench at <a href="/agent/">/agent/</a>, with projects, saved conversations and streaming replies.</td><td>Actions that change state pause with a confirmation card until you approve them.</td></tr>
+        <tr><td>Privacy and audit</td><td>In-product turns are logged with tool names, argument key names, error flags and timing so operations can be audited.</td><td>Message text, FASTA, API keys and token values are never stored in the audit trail. See <a href="/help/agent-privacy.html">AI and agent privacy</a>.</td></tr>
+      </tbody>
+    </table></div>
+    <p style="font-size:12px;color:#5f7080">Related pages: <a href="/help/mcp.html">Hosted MCP · connect, tokens and the 101-tool catalog</a> · <a href="/help/api.html">REST API, OpenAPI and local clients</a> · <a href="/help/parameter-wiki.html">Parameter Wiki</a> · <a href="/help/agent-privacy.html">AI and agent privacy</a>.</p>
+  </section>
+
+  <!-- ===================== 6. BOUNDARIES & REPRODUCIBILITY ===================== -->
+  <section class="doc-card" id="boundaries">
+    <h2><span class="num">6</span><span data-i18n="Boundaries &amp; reproducibility|边界与可复现性">Boundaries &amp; reproducibility</span></h2>
+    <p class="lead" data-i18n="The platform keeps database records, computational predictions and literature evidence as separate layers. They answer different questions and must not be merged into a single claim.|数据库记录、计算预测与文献证据分层展示。各层回答的问题不同，不应合并为同一结论。">The platform keeps database records, computational predictions and literature evidence as separate layers. They answer different questions and must not be merged into a single claim.</p>
+    <div class="bound-grid">
+      <div class="bound-card db"><b>Database records</b>Reference sequences, taxonomy, primers, structures, photos, genes and host or vector associations are curated snapshots with defined inclusion rules. Counts and definitions follow the <a href="/help/#numbers">Counting conventions</a> and the published data version; each collection has its own inclusion rules and date. Presence of a record is not proof of a complete genome, expression or infection.</div>
+      <div class="bound-card pred"><b>Computational predictions</b>RNA and protein structures, docking poses, primer designs, miRNA targets, RAG answers and classifier identifications are predictions with stated tools, versions and parameters. They are not experimental validation or quarantine diagnosis; validate before citing or acting on them. Manifests and parameters travel with the result payload.</div>
+      <div class="bound-card lit"><b>Literature evidence</b>Source quotes and candidate claims live in <a href="/evidence/">Evidence</a> (beta) with review and audit states. AI summaries and extracted relations are navigational aids: verify the quoted source and primary paper, and distinguish association, detection and transmission.</div>
+    </div>
+
+    <h3>Reproducibility practices</h3>
+    <ul>
+      <li><b>Per-job manifest, version and hash.</b> Analysis jobs write <code>manifest.json</code> alongside <code>summary.tsv</code>, <code>blocks.json</code> and <code>uncertain/</code>; the manifest records tool and database versions, parameters, the input SHA-256 and an output inventory. Other tools save equivalent job metadata or bundles, such as Virus-Evolution <code>job.json</code> and a result ZIP.</li>
+      <li><b>Data versioning.</b> Each release carries a data version shown on result pages and recorded in manifests, while counts follow the published counting rules. Definitions of versioning and counting are in <a href="/help/#version">Help → Versioning</a> and <a href="/help/#numbers">Counting conventions</a>.</li>
+      <li><b>Owner-scoped results.</b> Every job belongs to one owner — a browser workspace or a signed-in account — and result folders are isolated per owner. Expired artifacts are removed automatically, while active jobs are left alone. A job URL acts as a capability link (能力链接): anyone who obtains it may be able to open the result, so share only links you intend to share.</li>
+      <li><b>No third-party trackers.</b> Front-end libraries are self-hosted, and aggregate usage counts on <a href="/statistics/">Statistics</a> are computed on the server without third-party tracking scripts.</li>
+      <li><b>Boundary reminders.</b> See <a href="/help/#boundaries">Help → Evidence boundaries</a> and <a href="/help/#limitations">Methods → Limitations</a> before combining layers; cite the primary source and the data version actually used (<a href="/citation.html">citation</a>, <a href="/help/#numbers">Counting conventions</a>).</li>
+    </ul>
+    <p style="font-size:12px;color:#5f7080">Last updated: <b>2026-12-30</b>.</p>
+  </section>
+
+</div>
+
+<footer>
+  <span data-i18n="Plant Virus Database Platform|植物病毒数据库平台">Plant Virus Database Platform</span> ·
+  <a href="/help/">Help Center</a> ·
+  <a href="/help/#quickstart">Quick start</a> ·
+  <a href="/help/parameter-wiki.html">Parameter Wiki</a> ·
+  <a href="/help/output-formats.html">Output Formats</a> ·
+  <a href="/help/api-tools.html">API &amp; Tools</a> ·
+  <a href="/help/#methods">Methods</a> ·
+  <a href="/help/tutorial-zh.html">中文教程</a> ·
+  <span>Last updated <b>2026-12-30</b></span>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "recorded_at": "2026-12-30T21:59:51+08:00",
+  "repo": "D:\\桌面\\C-host_classify\\plant_virus_db_pipeline",
+  "branch": "fix/web-ai-db-connectivity",
+  "commit": "8f1b09dee05b7f96edfb40e61dc0bb40067fa36d",
+  "node": "3.12.10",
+  "python": "3.12.10",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "pytest": "pytest 8.4.2",
+  "origin": "ssh://git@ssh.github.com:443/zhangwenda0518/pvdp.git",
+  "server": "root@39.106.101.94",
+  "server_repo": "/opt/plant_virus_db/plant_virus_db_pipeline",
+  "remote_backup": "/opt/plant_virus_db/deploy_backups/20261230_2126_help_norm"
+}
