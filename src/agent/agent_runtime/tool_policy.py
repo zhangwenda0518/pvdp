@@ -36,12 +36,15 @@ NETWORK_EGRESS: Dict[str, str] = {
     "arxiv_get_papers": "arXiv API (external HTTPS)",
     "ols_terms": "EBI OLS API (external HTTPS)",
     "ols_ontologies": "EBI OLS API (external HTTPS)",
+    "ictv_ontology_resolve": "EBI OLS4 ICTV Ontology API (external HTTPS)",
+    "ictv_ontology_history": "EBI OLS4 ICTV Ontology API (external HTTPS)",
 }
 
 # Tools whose call sends the question/context to a model provider (directly or
 # via the local RAG service, which calls DeepSeek).
 MODEL_EGRESS: Dict[str, str] = {
     "knowledge_query": "local RAG service → DeepSeek model API (question leaves this host)",
+    "dispatch_task": "background LLM provider (bounded task-session worker)",
 }
 
 # Side-effecting / job tools: local compute that may consume server resources.
@@ -71,6 +74,8 @@ EXACT_OUTPUT_TOOLS = frozenset({
     "list_analysis_tools", "get_analysis_status", "get_analysis_result",
     "get_analysis_events", "get_similarity_result", "note_search",
     "read_persisted_result",
+    "get_task_status",
+    "conversation_search",
 })
 PASSTHROUGH_OUTPUT_TOOLS = frozenset({
     "get_sequence", "read_persisted_result",
