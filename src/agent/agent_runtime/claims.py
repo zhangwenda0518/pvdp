@@ -112,6 +112,24 @@ SOURCE_TEXT_KEYS = (
 )
 CITED_SOURCE_KEYS = ("n", "title", "doi", "pmid", "source", "section", "url")
 
+# Explicit attribution of a number to the cached page AI Summary / guide. Such
+# a statement can be accurate about the cached edition, but it still cannot be
+# promoted to an independently verified database value.
+CACHED_ATTRIBUTION_RE = re.compile(
+    r"(?i)\b(?:AI\s*Summary|page[_\s-]?guide|guide\s+(?:cache|edition|data[_ ]version)|"
+    r"cached\s+(?:guide|summary|narrative|version|data|counts?|numbers?|results?|aggregates?)|"
+    r"derived\s+(?:aggregate|aggregates|summary|field|metric|data|values?|counts?|numbers?)|"
+    r"pre-?aggregated|profile\s+aggregates?|"
+    r"unverified\s+(?:aggregate|aggregates|summary|derived|profile)|"
+    r"not\s+independently\s+(?:verified|confirmed)|"
+    r"without\s+independent\s+(?:verification|confirmation))\b|"
+    r"页面\s*AI\s*(?:摘要|总结|导读)|AI\s*(?:摘要|总结|导读)|档案页?导读|"
+    r"档案页?(?:摘要|汇总|统计|数据)|派生(?:汇总|数据|统计|字段|指标|摘要|结果)|"
+    r"预聚合|预计算(?:汇总|统计|结果)?|"
+    r"导读\s*(?:缓存|版本)|缓存(?:的)?(?:AI\s*)?(?:摘要|导读|数据|汇总|统计|结果|版本)|"
+    r"(?:未经|未|非)独立(?:验证|核验|核实|确认)"
+)
+
 MAX_CLAIMS = 30
 
 
@@ -438,6 +456,200 @@ def _observed_evidence_text(observed: Optional[List[Dict[str, Any]]]) -> str:
         if total >= 240000:
             break
     return "\n".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Evidence tiers: independent observations vs cached / derived values
+# ---------------------------------------------------------------------------
+
+WEAK_PAGE_GUIDE_KIND = "page_guide_cached"
+WEAK_PROFILE_AGGREGATE_KIND = "profile_aggregate_top_hosts"
+
+
+def _partition_weak_payload(value: Any) -> Tuple[Any, List[Tuple[str, Any]]]:
+    """Split cached page AI Summary / profile aggregate subtrees out of a payload.
+
+    ``page_guide`` is a cached secondary narrative and any ``top_hosts`` block
+    is a pre-aggregated profile field that cannot be independently reproduced
+    from that payload alone.  Numbers supported only there must never be
+    treated as independently verified observations.
+    """
+    weak: List[Tuple[str, Any]] = []
+    if isinstance(value, dict):
+        strong: Dict[str, Any] = {}
+        for key, val in value.items():
+            if key == "page_guide":
+                if val not in (None, "", {}, []):
+                    weak.append((WEAK_PAGE_GUIDE_KIND, val))
+                continue
+            if key == "top_hosts":
+                if val not in (None, "", {}, []):
+                    weak.append((WEAK_PROFILE_AGGREGATE_KIND, val))
+                continue
+            sub_strong, sub_weak = _partition_weak_payload(val)
+            if sub_weak:
+                weak.extend(sub_weak)
+            strong[key] = sub_strong
+        return strong, weak
+    if isinstance(value, list):
+        strong_list: List[Any] = []
+        for item in value:
+            sub_strong, sub_weak = _partition_weak_payload(item)
+            if sub_weak:
+                weak.extend(sub_weak)
+            strong_list.append(sub_strong)
+        return strong_list, weak
+    return value, weak
+
+
+def _json_chunk(value: Any) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _observed_evidence_sources(
+    observed: Optional[List[Dict[str, Any]]]
+) -> List[Dict[str, Any]]:
+    """Return observed evidence sources graded by tier.
+
+    Each item: ``{id, tool, kind, tier, text}`` where ``tier`` is one of
+    ``observed`` (independent tool/dataset payload), ``cached`` (page AI
+    Summary) or ``derived`` (pre-aggregated profile field such as top_hosts).
+    """
+    sources: List[Dict[str, Any]] = []
+    total = 0
+    for idx, item in enumerate(observed or [], 1):
+        if not isinstance(item, dict) or item.get("is_error"):
+            continue
+        tool = str(item.get("tool") or item.get("name") or "tool")
+        payload = item.get("payload")
+        if payload is not None:
+            strong_obj, weak_entries = _partition_weak_payload(payload)
+            strong_text = _json_chunk(strong_obj) if strong_obj not in (None, "", {}, []) else ""
+            if strong_text and strong_text not in ("{}", "[]", "null"):
+                sources.append({
+                    "id": "obs:%d:%s" % (idx, tool), "tool": tool,
+                    "kind": "tool_observation", "tier": "observed",
+                    "text": strong_text[:60000],
+                })
+                total += len(strong_text[:60000])
+            for kind, weak_obj in weak_entries:
+                weak_text = _json_chunk(weak_obj)
+                if not weak_text:
+                    continue
+                sources.append({
+                    "id": "obs:%d:%s:%s" % (idx, tool, kind), "tool": tool,
+                    "kind": kind,
+                    "tier": "cached" if kind == WEAK_PAGE_GUIDE_KIND else "derived",
+                    "text": weak_text[:60000],
+                })
+                total += len(weak_text[:60000])
+        else:
+            text = item.get("text")
+            if isinstance(text, str) and text:
+                sources.append({
+                    "id": "obs:%d:%s" % (idx, tool), "tool": tool,
+                    "kind": "tool_observation", "tier": "observed",
+                    "text": text[:60000],
+                })
+                total += len(text[:60000])
+        if total >= 400000:
+            break
+    return sources
+
+
+def _source_number_set(text: str) -> set:
+    compact = re.sub(r"(?<=\d)[,\u00a0 ](?=\d{3}(?!\d))", "", str(text or ""))
+    nums = set()
+    for token in _extract_numbers(text) + _extract_numbers(compact):
+        norm = _norm_number(token)
+        if norm:
+            nums.add(norm)
+    return nums
+
+
+def _weak_evidence_guard(status: str, limitations: List[str],
+                         weak_numbers: List[str],
+                         weak_identifiers: List[str]) -> Tuple[str, List[str]]:
+    """Never let cached/derived-only values support a 'supported' claim."""
+    if weak_numbers or weak_identifiers:
+        if status == "supported":
+            status = "partial"
+        if weak_numbers:
+            limitations.append(
+                "number(s) found only in cached/derived evidence (no independent dataset confirmation): %s"
+                % ", ".join(weak_numbers[:5]))
+        if weak_identifiers:
+            limitations.append(
+                "identifier(s) found only in cached/derived evidence: %s"
+                % ", ".join(weak_identifiers[:5]))
+    return status, limitations
+
+
+def _claim_evidence_meta(cited_rows: List[Dict[str, Any]], claim_tokens: set,
+                         numbers: List[str], identifiers: List[Tuple[str, str]],
+                         weak_only_numbers: List[str],
+                         weak_only_identifiers: List[str],
+                         sources: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Which evidence sources actually matched this claim (for audit output)."""
+    out: List[Dict[str, Any]] = []
+    for row in cited_rows or []:
+        out.append({
+            "id": "citation:%s" % row.get("n"), "kind": "citation",
+            "tier": "cited_source", "tool": "",
+        })
+    claimed_nums = {_norm_number(t) for t in numbers}
+    weak_nums = {_norm_number(t) for t in weak_only_numbers}
+    weak_raw = []
+    for label in weak_only_identifiers:
+        raw = label.split(":", 1)[1] if label.startswith(("DOI:", "PMID:")) else label
+        if raw:
+            weak_raw.append(raw.casefold())
+    for src in sources or []:
+        if src.get("tier") == "observed":
+            matched = bool(claim_tokens & (src.get("_tokens") or set()))
+            if not matched and claimed_nums:
+                matched = bool(claimed_nums & (src.get("_numbers") or set()))
+            if not matched and identifiers:
+                matched = any(_identifier_in_evidence(kind, value, src.get("text") or "")
+                              for kind, value in identifiers)
+        else:
+            matched = bool(weak_nums & (src.get("_numbers") or set()))
+            if not matched and weak_raw:
+                hay = str(src.get("text") or "").casefold()
+                matched = any(raw in hay for raw in weak_raw)
+        if matched:
+            out.append({
+                "id": src.get("id"), "kind": src.get("kind"),
+                "tier": src.get("tier"), "tool": src.get("tool"),
+            })
+    dedup: List[Dict[str, Any]] = []
+    seen = set()
+    for row in out:
+        key = (row.get("id"), row.get("kind"), row.get("tier"))
+        if key in seen:
+            continue
+        seen.add(key)
+        dedup.append(row)
+    return dedup[:12]
+
+
+def _evidence_kind_from_sources(sources_meta: List[Dict[str, Any]]) -> str:
+    tiers = {str(s.get("tier") or "") for s in sources_meta or []}
+    has_cited = "cited_source" in tiers
+    has_obs = "observed" in tiers
+    has_weak = bool(tiers & {"cached", "derived"})
+    if has_cited and has_obs:
+        return "mixed"
+    if has_cited:
+        return "cited_source"
+    if has_obs:
+        return "observed_dataset"
+    if has_weak:
+        return "cached_or_derived_only"
+    return "none"
 
 
 # ---------------------------------------------------------------------------
@@ -933,7 +1145,19 @@ def evaluate_claims(
         return []
 
     cit_rows, by_n = _collect_citations(citations, observed)
-    observed_text = _observed_evidence_text(observed)
+    sources = _observed_evidence_sources(observed)
+    for _src in sources:
+        _src["_tokens"] = _lexical_tokens(_src["text"])
+        _src["_numbers"] = _source_number_set(_src["text"])
+    observed_text = "\n".join(s["text"] for s in sources)
+    observed_strong_text = "\n".join(
+        s["text"] for s in sources if s["tier"] == "observed")
+    observed_weak_text = "\n".join(
+        s["text"] for s in sources if s["tier"] != "observed")
+    observed_cached_text = "\n".join(
+        s["text"] for s in sources if s["tier"] == "cached")
+    observed_derived_text = "\n".join(
+        s["text"] for s in sources if s["tier"] == "derived")
     env_url = os.environ.get("PVDB_CLAIM_NLI_URL", "").strip()
     verified_number_set = {
         _norm_number(str(x)) for x in (verified_numbers or []) if str(x or "").strip()
@@ -975,19 +1199,50 @@ def evaluate_claims(
                         xl["latin_ratio"] if xl["latin_ratio"] is not None else 0.0
                     )
                 missing_identifiers: List[str] = []
+                weak_only_identifiers: List[str] = []
+                weak_cached_identifiers: List[str] = []
+                weak_derived_identifiers: List[str] = []
                 for kind, value in identifiers:
-                    if not _identifier_in_evidence(kind, value, evidence_text):
-                        label = ("DOI:" + value) if kind == "doi" else (
-                            ("PMID:" + value) if kind == "pmid" else value)
+                    if _identifier_in_evidence(kind, value, observed_strong_text):
+                        continue
+                    label = ("DOI:" + value) if kind == "doi" else (
+                        ("PMID:" + value) if kind == "pmid" else value)
+                    if (observed_weak_text
+                            and _identifier_in_evidence(kind, value, observed_weak_text)):
+                        weak_only_identifiers.append(label)
+                        if (observed_cached_text
+                                and _identifier_in_evidence(kind, value, observed_cached_text)):
+                            weak_cached_identifiers.append(label)
+                        if (observed_derived_text
+                                and _identifier_in_evidence(kind, value, observed_derived_text)):
+                            weak_derived_identifiers.append(label)
+                    else:
                         missing_identifiers.append(label)
                 missing_numbers: List[str] = []
+                weak_only_numbers: List[str] = []
+                weak_cached_numbers: List[str] = []
+                weak_derived_numbers: List[str] = []
                 for token in numbers:
                     if _norm_number(token) in claim_derived or token in verified_number_set:
                         continue
-                    if not _number_in_evidence(token, evidence_text):
-                        if token not in missing_numbers:
-                            missing_numbers.append(token)
-                number_matched = len(numbers) - len(missing_numbers)
+                    if _number_in_evidence(token, observed_strong_text):
+                        continue
+                    if (observed_weak_text
+                            and _number_in_evidence(token, observed_weak_text)):
+                        if token not in weak_only_numbers:
+                            weak_only_numbers.append(token)
+                        if (observed_cached_text
+                                and _number_in_evidence(token, observed_cached_text)
+                                and token not in weak_cached_numbers):
+                            weak_cached_numbers.append(token)
+                        if (observed_derived_text
+                                and _number_in_evidence(token, observed_derived_text)
+                                and token not in weak_derived_numbers):
+                            weak_derived_numbers.append(token)
+                    elif token not in missing_numbers:
+                        missing_numbers.append(token)
+                number_matched = (len(numbers) - len(missing_numbers)
+                                  - len(weak_only_numbers))
                 weights: List[Tuple[float, float]] = [(0.5, effective_overlap)]
                 if identifiers:
                     identifier_match = (len(identifiers) - len(missing_identifiers)) / float(len(identifiers))
@@ -1026,6 +1281,17 @@ def evaluate_claims(
                         and not missing_identifiers and _is_meta_or_limitation(claim)):
                     status = "not_checkable"
                     limitations = ["no citation marker", "meta/limitation statement"]
+                status, limitations = _weak_evidence_guard(
+                    status, limitations, weak_only_numbers, weak_only_identifiers)
+                evidence_sources = _claim_evidence_meta(
+                    [], claim_tokens, numbers, identifiers,
+                    weak_only_numbers, weak_only_identifiers, sources)
+                evidence_kind = _evidence_kind_from_sources(evidence_sources)
+                cached_attr = bool(CACHED_ATTRIBUTION_RE.search(claim))
+                weak_evidence_risk = bool(
+                    (weak_derived_numbers or weak_derived_identifiers
+                     or weak_cached_numbers or weak_cached_identifiers)
+                    and not cached_attr)
                 large_missing_number = False
                 for token in missing_numbers:
                     try:
@@ -1035,7 +1301,8 @@ def evaluate_claims(
                     except ValueError:
                         large_missing_number = True
                 high_risk = bool(
-                    missing_identifiers
+                    weak_evidence_risk
+                    or missing_identifiers
                     or (missing_numbers and large_missing_number)
                     or (status == "unsupported" and not _is_meta_or_limitation(claim)
                         and (bool(numbers) or bool(identifiers)
@@ -1051,6 +1318,13 @@ def evaluate_claims(
                     "method": "rule+observed",
                     "limitations": limitations,
                     "high_risk": high_risk,
+                    "evidence_kind": evidence_kind,
+                    "evidence_ids": [s["id"] for s in evidence_sources],
+                    "evidence_sources": evidence_sources,
+                    "weak_only_numbers": list(weak_only_numbers),
+                    "weak_only_identifiers": list(weak_only_identifiers),
+                    "weak_evidence_risk": bool(weak_evidence_risk),
+                    "cached_attribution": bool(cached_attr),
                 })
             else:
                 high_risk_uncited = (
@@ -1067,6 +1341,11 @@ def evaluate_claims(
                     "method": "rule",
                     "limitations": ["no citation marker", "no cited or observed evidence"],
                     "high_risk": bool(high_risk_uncited),
+                    "evidence_kind": "none",
+                    "evidence_ids": [],
+                    "evidence_sources": [],
+                    "weak_only_numbers": [],
+                    "weak_only_identifiers": [],
                 })
             continue
 
@@ -1085,11 +1364,19 @@ def evaluate_claims(
                 "method": "rule",
                 "limitations": limitations,
                 "high_risk": True,
+                "evidence_kind": "none",
+                "evidence_ids": [],
+                "evidence_sources": [],
+                "weak_only_numbers": [],
+                "weak_only_identifiers": [],
             })
             continue
 
         source_text = _citation_source_text(cited_rows)
         evidence_text = "\n".join(p for p in (source_text, observed_text) if p)
+        strong_evidence_text = "\n".join(
+            p for p in (source_text, observed_strong_text) if p)
+        weak_evidence_text = observed_weak_text
 
         # Lexical overlap: English content words + CJK bigrams.
         claim_tokens = _lexical_tokens(claim)
@@ -1107,29 +1394,64 @@ def evaluate_claims(
 
         # Identifier match: every accession/DOI/PMID must be in evidence.
         missing_identifiers: List[str] = []
+        weak_only_identifiers: List[str] = []
+        weak_cached_identifiers: List[str] = []
+        weak_derived_identifiers: List[str] = []
         for kind, value in identifiers:
-            if not _identifier_in_evidence(kind, value, evidence_text):
-                label = ("DOI:" + value) if kind == "doi" else (
-                    ("PMID:" + value) if kind == "pmid" else value)
+            if _identifier_in_evidence(kind, value, strong_evidence_text):
+                continue
+            label = ("DOI:" + value) if kind == "doi" else (
+                ("PMID:" + value) if kind == "pmid" else value)
+            if (weak_evidence_text
+                    and _identifier_in_evidence(kind, value, weak_evidence_text)):
+                weak_only_identifiers.append(label)
+                if (observed_cached_text
+                        and _identifier_in_evidence(kind, value, observed_cached_text)):
+                    weak_cached_identifiers.append(label)
+                if (observed_derived_text
+                        and _identifier_in_evidence(kind, value, observed_derived_text)):
+                    weak_derived_identifiers.append(label)
+            else:
                 missing_identifiers.append(label)
         if identifiers:
-            identifier_match = (len(identifiers) - len(missing_identifiers)) / float(len(identifiers))
+            identifier_match = (len(identifiers) - len(missing_identifiers)
+                                - len(weak_only_identifiers)) / float(len(identifiers))
+            identifier_match = max(0.0, identifier_match)
         else:
             identifier_match = 1.0
 
-        # Number match: every number (excluding citation markers) must appear.
+        # Number match: every number must appear in cited source or independent
+        # observations; values only in cached/derived subtrees are unverified.
         missing_numbers: List[str] = []
+        weak_only_numbers: List[str] = []
+        weak_cached_numbers: List[str] = []
+        weak_derived_numbers: List[str] = []
         for token in numbers:
             if _norm_number(token) in claim_derived:
                 continue
-            if not _number_in_evidence(token, evidence_text):
-                if token not in missing_numbers:
-                    missing_numbers.append(token)
+            if _number_in_evidence(token, strong_evidence_text):
+                continue
+            if (weak_evidence_text
+                    and _number_in_evidence(token, weak_evidence_text)):
+                if token not in weak_only_numbers:
+                    weak_only_numbers.append(token)
+                if (observed_cached_text
+                        and _number_in_evidence(token, observed_cached_text)
+                        and token not in weak_cached_numbers):
+                    weak_cached_numbers.append(token)
+                if (observed_derived_text
+                        and _number_in_evidence(token, observed_derived_text)
+                        and token not in weak_derived_numbers):
+                    weak_derived_numbers.append(token)
+            elif token not in missing_numbers:
+                missing_numbers.append(token)
         if numbers:
-            number_match = (len(numbers) - len(missing_numbers)) / float(len(numbers))
+            number_match = (len(numbers) - len(missing_numbers)
+                            - len(weak_only_numbers)) / float(len(numbers))
+            number_match = max(0.0, number_match)
         else:
             number_match = 1.0
-        number_matched = len(numbers) - len(missing_numbers)
+        number_matched = len(numbers) - len(missing_numbers) - len(weak_only_numbers)
 
         # Weighted score; absent components are excluded and weights renormed.
         weights: List[Tuple[float, float]] = [(0.5, effective_overlap)]
@@ -1188,9 +1510,22 @@ def evaluate_claims(
         elif nli_attempted:
             limitations.append("NLI unavailable; fell back to rule-based scoring")
 
-        high_risk = (
-            status == "unsupported"
-            and (bool(numbers) or bool(identifiers) or len(claim) >= 40)
+        status, limitations = _weak_evidence_guard(
+            status, limitations, weak_only_numbers, weak_only_identifiers)
+        evidence_sources = _claim_evidence_meta(
+            cited_rows, claim_tokens, numbers, identifiers,
+            weak_only_numbers, weak_only_identifiers, sources)
+        evidence_kind = _evidence_kind_from_sources(evidence_sources)
+        cached_attr = bool(CACHED_ATTRIBUTION_RE.search(claim))
+        weak_evidence_risk = bool(
+            (weak_derived_numbers or weak_derived_identifiers
+             or weak_cached_numbers or weak_cached_identifiers)
+            and not cached_attr)
+
+        high_risk = bool(
+            weak_evidence_risk
+            or (status == "unsupported"
+                and (bool(numbers) or bool(identifiers) or len(claim) >= 40))
         )
 
         records.append({
@@ -1203,6 +1538,13 @@ def evaluate_claims(
             "method": method,
             "limitations": limitations,
             "high_risk": bool(high_risk),
+            "evidence_kind": evidence_kind,
+            "evidence_ids": [s["id"] for s in evidence_sources],
+            "evidence_sources": evidence_sources,
+            "weak_only_numbers": list(weak_only_numbers),
+            "weak_only_identifiers": list(weak_only_identifiers),
+            "weak_evidence_risk": bool(weak_evidence_risk),
+            "cached_attribution": bool(cached_attr),
         })
     return records
 
