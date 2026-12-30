@@ -74,7 +74,7 @@
 
 | 位置 | 作用 |
 |---|---|
-| `scripts/check_help_docs.py` | 本地/CI 统一总闸（生成器 --check、公开元数据、MCP 契约、站点质量、契约 pytest、快照测试）；`--list` 查看步骤。`public-metadata` 依赖 `src/web/site/downloads/pvdp-mcp.zip` 与 `pvdp-agent-skills.zip` 两个不入库的构建产物：缺任一个时该步记 `SKIP`（不计失败），本地产出客户端包后再跑即真正执行 |
+| `scripts/check_help_docs.py` | 本地/CI 统一总闸（生成器 --check、公开元数据、MCP 契约、站点质量、契约 pytest、快照测试）；`--list` 查看步骤。依赖部署期产物的步骤在裸源码检出上记 `SKIP`（不计失败）：`public-metadata` 需要 `downloads/pvdp-mcp.zip` 与 `pvdp-agent-skills.zip`（现已入库）；`site-quality` 需要部署数据快照 `src/web/site/data/Plant_Virus_Ref.nr.fasta` 与 `downloads/qpd_regulation_files.zip`（仅在完整工作区存在）。CI 在检出后把 `data/site` 挂载/链接为 `src/web/site/data` |
 | `.github/workflows/help-docs-contract.yml` | CI `docs-contract` job（push / pull_request / workflow_dispatch，无路径过滤）；context 名即 `docs-contract`，已在 `main` 分支保护中设为 required status check |
 | `.github/workflows/docs-drift-nightly.yml` | 每晚生成物漂移检测 + 线上帮助页/MCP/OpenAPI 巡检 |
 | `scripts/verify_help_online.py` | 线上校验（manifest 哈希、泄漏扫描、可选 `--expected-dir`、MCP 401、OpenAPI 200） |
