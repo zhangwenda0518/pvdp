@@ -158,6 +158,10 @@
       if(path==='/data/overview.json'){
         label=T('Statistics · Dataset overview','统计 · 数据概况');date=doc.generated.slice(0,10);
         detail=isSeq?T('Full archive, taxonomy and reference resources. Species labels include pending names.','全库、分类与参考资源；物种标签包括待定名称。'):isBook?T('ICTV documents and knowledge base totals.','ICTV 文档和知识库统计。'):T('Photos, diseases, vector entries and control measures.','照片、病害、媒介记录与防控措施。');
+      }else if(path==='/knowledge/stats'){
+        label=T('Knowledge base · live index','知识库 · 实时索引');
+        date=String(doc.website_snapshot_generated_at||doc.index_build_time||'').slice(0,10)||T('Live','实时');
+        detail=T('Documents, passages and ICTV counts come from the same /knowledge/stats response used by the knowledge base.','文档、段落与 ICTV 数量均取自知识库页面使用的同一份 /knowledge/stats 返回。');
       }else if(path.includes('structures3d')){
         label=T('Statistics · Structure coverage','统计 · 结构覆盖');date=doc.release;
         detail=T('Indexed protein accessions across annotated segments. A species label is covered if it has a verified model.','按各注释节段的已索引蛋白登录号计数；有至少一个已核实模型即计入覆盖物种标签。');
@@ -208,12 +212,6 @@
         const v=field('Reference resources',name);if(count(v))setKpi(key,v);
       }
       return {date,molecules,total,yearly,hosts,countries};
-    }
-    if(isBook){
-      const docs=ranking('Knowledge base documents'),passages=ranking('Knowledge base passages');
-      setKpi('overview.ictvDocs',new Map(docs).get('ICTV'));
-      setKpi('docs',sum(docs.map(r=>r[1])));setKpi('passages',sum(passages.map(r=>r[1])));
-      return {docs,passages,date};
     }
     const gallery=panel('Symptom photographs'),sources=ranking('Photo sources');
     check(sum(sources.map(r=>r[1]))===gallery.photos && sources.length===gallery.sources,'gallery');
@@ -327,10 +325,16 @@
   if(area==='analysis'||isSeq)load('/structures3d/atlas/data/stats.json',structureStats);
   if(isSeq)load('/data/statistics.json',doc=>setKpi('primers',doc.data_scale.find(x=>x.key==='primer_pairs')?.value));
   if(area==='analysis')renderCatalog();
-  else load('/data/overview.json',doc=>{
-    const overview=parseOverview(doc);
-    if(!isBook){figures=overview;renderChart()}
-  },isBook?null:missingChart);
+  else if(isBook){
+    load('/knowledge/stats',doc=>{
+      const sources=doc&&doc.sources||{};
+      check(count(doc.total_docs)&&count(doc.passages)&&count(sources.ICTV),'knowledge stats');
+      setKpi('overview.ictvDocs',sources.ICTV);
+      setKpi('docs',doc.total_docs);setKpi('passages',doc.passages);
+    });
+  }else load('/data/overview.json',doc=>{
+    const overview=parseOverview(doc);figures=overview;renderChart();
+  },missingChart);
   if(isBook){
     load('/literature/data/stats.json',doc=>{
       check(doc.ai_summarized<=doc.master_total && Object.values(doc.by_year).every(count) &&
