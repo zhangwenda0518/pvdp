@@ -41,6 +41,7 @@ def _tokens(text: str) -> List[str]:
     raw = str(text or "")
     out: List[str] = []
     for word in _TOKEN_RE.findall(raw.lower()):
+        word = word.strip("._-")
         if len(word) >= 2:
             out.append(word)
     for run in _CJK_RE.findall(raw):
@@ -100,9 +101,19 @@ def extract_claims(answer: str, *, max_claims: int = 30) -> List[Dict[str, Any]]
             continue
         for piece in _SENT_SPLIT_RE.split(cleaned):
             piece = piece.strip()
-            if not piece or len(piece) < 4:
+            if not piece:
                 continue
-            if _META_LINE_RE.match(piece):
+            # A citation placed after the sentence terminator ("... symptom. [1]")
+            # is split off by the sentence regex; attach it to the previous claim
+            # instead of dropping it.
+            if re.match(r"^(?:\[[A-Za-z]?\d{1,3}(?:\s*,\s*[A-Za-z]?\d{1,3})*\]\s*)+[.!]?$",
+                        piece):
+                if claims:
+                    for ref in _citations_in(piece):
+                        if ref not in claims[-1]["citations"]:
+                            claims[-1]["citations"].append(ref)
+                continue
+            if len(piece) < 4 or _META_LINE_RE.match(piece):
                 continue
             claims.append({"text": piece, "citations": _citations_in(piece)})
             if len(claims) >= max_claims:
@@ -144,11 +155,72 @@ def _claim_supported(claim: str, passages: List[Dict[str, Any]], *,
     return best >= threshold, best, best_passage
 
 
+_RELEVANCE_STOP = {
+    "the", "a", "an", "of", "to", "in", "on", "for", "and", "or", "is", "are",
+    "was", "were", "what", "which", "how", "does", "do", "did", "from", "with",
+    "by", "as", "that", "this", "these", "those", "it", "its", "be", "been",
+    "can", "could", "may", "might", "will", "would", "should", "about", "at",
+}
+
+
+def _relevance_tokens(text: str) -> set:
+    return {t for t in _token_set(text) if t not in _RELEVANCE_STOP and len(t) >= 2}
+
+
+def answer_relevance(query: str, answer: str) -> Optional[float]:
+    """Deterministic proxy for RAGAS answer relevance.
+
+    Fraction of query content tokens (stopwords removed) addressed by the
+    answer; conservative and reproducible without an LLM judge.
+    """
+    q = _relevance_tokens(query)
+    a = _relevance_tokens(answer)
+    if not q or not a:
+        return None
+    return round(min(1.0, len(q & a) / float(len(q))), 4)
+
+
+def factual_correctness(answer: str, passages: Iterable[Any],
+                        reference_answer: str = "",
+                        *, faithfulness: Optional[float] = None,
+                        support_threshold: float = 0.34) -> Optional[float]:
+    """Deterministic factual-correctness / faithfulness proxy.
+
+    When ``reference_answer`` is supplied, returns token-level F1 between the
+    candidate answer and reference (ignoring citation markers).  Otherwise it
+    falls back to claim support against the supplied passages (faithfulness).
+    """
+    if reference_answer:
+        ref_tokens = _relevance_tokens(_strip_citations(reference_answer))
+        ans_tokens = _relevance_tokens(_strip_citations(answer))
+        if not ref_tokens or not ans_tokens:
+            return None
+        inter = len(ref_tokens & ans_tokens)
+        if not inter:
+            return 0.0
+        precision = inter / float(len(ans_tokens))
+        recall = inter / float(len(ref_tokens))
+        return round(2.0 * precision * recall / (precision + recall), 4)
+    if faithfulness is not None:
+        return round(float(faithfulness), 4)
+    psg = normalize_passages(passages)
+    claims = extract_claims(answer)
+    if not claims:
+        return None
+    supported = 0
+    for claim in claims:
+        ok, _score, _best = _claim_supported(claim["text"], psg, threshold=support_threshold)
+        if ok:
+            supported += 1
+    return round(supported / float(len(claims)), 4)
+
+
 def evaluate_rag_sample(query: str, answer: str,
                         passages: Iterable[Any],
                         *, citations: Optional[Sequence[Any]] = None,
                         relevant_ids: Optional[Sequence[Any]] = None,
-                        support_threshold: float = 0.34) -> Dict[str, Any]:
+                        support_threshold: float = 0.34,
+                        reference_answer: Optional[str] = None) -> Dict[str, Any]:
     psg = normalize_passages(passages)
     if citations and not psg:
         # citations may carry text/titles directly when passages are not separate
@@ -209,22 +281,29 @@ def evaluate_rag_sample(query: str, answer: str,
             context_precision = sum(s * w for s, w in zip(scores, weights)) / sum(weights)
         else:
             context_precision = None
+    rev = answer_relevance(query, answer)
+    factual = factual_correctness(answer, psg, reference_answer or "", faithfulness=faithfulness,
+                                  support_threshold=support_threshold)
     return {
         "claims_total": len(claims),
         "claims_supported": sum(supported_flags),
         "faithfulness": round(faithfulness, 4) if faithfulness is not None else None,
+        "answer_relevance": rev,
+        "factual_correctness": factual,
         "citation_support": round(citation_support, 4) if citation_support is not None else None,
         "citation_precision": round(citation_precision, 4) if citation_precision is not None else None,
         "context_precision": round(context_precision, 4) if context_precision is not None else None,
         "unsupported_claims": unsupported[:10],
         "passages": len(psg),
         "citation_markers": all_markers,
+        "reference_answer_supplied": bool(reference_answer),
     }
 
 
 def aggregate_rag_metrics(samples: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Mean metrics across samples (None values ignored, count reported)."""
-    keys = ("faithfulness", "citation_support", "citation_precision", "context_precision")
+    keys = ("faithfulness", "answer_relevance", "factual_correctness",
+            "citation_support", "citation_precision", "context_precision")
     out: Dict[str, Any] = {"samples": len(samples), "metrics": {}, "counts": {}}
     for key in keys:
         values = [s.get(key) for s in samples if isinstance(s.get(key), (int, float))]
