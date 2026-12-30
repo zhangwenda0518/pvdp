@@ -26,10 +26,15 @@ CORE_TOOL_NAMES = frozenset({
     "literature_fulltext", "get_structures", "search_primers",
     "get_control_measures", "read_persisted_result",
 })
-ALWAYS_EXPOSED_TOOL_NAMES = frozenset(CORE_TOOL_NAMES | {"load_skill"})
+ALWAYS_EXPOSED_TOOL_NAMES = frozenset(CORE_TOOL_NAMES | {
+    "load_skill", "browser_dom_snapshot", "browser_interact", "show_site_view",
+    "site_visual_dashboard", "website_capabilities",
+})
 MAX_SEARCH_RESULTS = 6
 MAX_CATALOG_LINE_CHARS = 180
-MAX_CATALOG_CHARS = 8000
+# Local tools plus the bundled external MCP catalogs (UniProt/MobiDB/InterPro)
+# fit comfortably under this cap; keep the whole catalog visible to the model.
+MAX_CATALOG_CHARS = 12000
 
 
 def _short_text(value: Any, limit: int) -> str:
@@ -58,6 +63,22 @@ class ToolSearchState:
 
     def active_specs(self) -> List[Dict[str, Any]]:
         return self.registry.openai_tools(names=self.exposed)
+
+    def preactivate(self, names: Sequence[str]) -> List[str]:
+        """Expose router-selected tools for this turn (deterministic, not authorization)."""
+        available = set(self.registry.names())
+        added: List[str] = []
+        for raw in names or []:
+            name = str(raw or "").strip()
+            if not name or name == TOOL_SEARCH_NAME or name not in available:
+                continue
+            if name in self.exposed:
+                continue
+            self.exposed.add(name)
+            added.append(name)
+        if added:
+            self.activation_events.append({"query": "__tool_router__", "tools": added})
+        return added
 
     def catalog_prompt(self) -> str:
         rows: List[str] = []
@@ -89,12 +110,26 @@ class ToolSearchState:
     def search(self, query: str, limit: Optional[int] = None) -> Dict[str, Any]:
         raw_query = " ".join(str(query or "").split())[:300]
         terms = [t for t in re.split(r"[^A-Za-z0-9_\u4e00-\u9fff.-]+", raw_query.lower()) if t]
+        take = max(1, min(self.max_results, int(limit or self.max_results)))
         if not terms:
             return {
                 "query": raw_query, "activated": [], "already_exposed": [],
                 "hidden_remaining": len(self.hidden_names()),
                 "note": "Provide a tool name, action, dataset or keyword to search.",
             }
+        # Hybrid retrieval: lexical matches (name/title/description substrings)
+        # are blended with the hashing-embedding similarity x live health score
+        # from tool_intelligence.  The embedding side lets a Chinese/semantic
+        # query activate an English-described long-tail tool even when no
+        # lexical term overlaps.
+        embed_hits: Dict[str, Dict[str, Any]] = {}
+        try:
+            from .tool_intelligence import TOOL_HEALTH, retrieve_tools
+            for row in retrieve_tools(raw_query, self.registry.tools(),
+                                      top_k=max(12, take * 2), health=TOOL_HEALTH):
+                embed_hits[row["name"]] = row
+        except Exception:  # pragma: no cover - retrieval is best-effort here
+            embed_hits = {}
         candidates: List[tuple] = []
         for name in self.registry.names():
             if name == TOOL_SEARCH_NAME:
@@ -120,13 +155,17 @@ class ToolSearchState:
                     score += 10
                 if term in desc_low:
                     score += 4
+            hit = embed_hits.get(name)
+            if hit:
+                # blended score is roughly 0.05..0.5 -> 3..30 points, on the
+                # same order as a title/description lexical hit
+                score += float(hit.get("score") or 0.0) * 60.0
             if score <= 0:
                 continue
             already = name in self.exposed
             candidates.append((score, 0 if already else 1,
                                self._order.get(name, 999), name, already, tool))
         candidates.sort(key=lambda item: (-item[0], item[1], item[2], item[3]))
-        take = max(1, min(self.max_results, int(limit or self.max_results)))
         selected = candidates[:take]
         activated: List[Dict[str, Any]] = []
         already_exposed: List[str] = []
@@ -159,6 +198,14 @@ class ToolSearchState:
             "activated": activated,
             "already_exposed": already_exposed,
             "hidden_remaining": remaining,
+            "retrieval": {
+                "method": "hybrid_embedding" if embed_hits else "lexical",
+                "embedding_hits": len(embed_hits),
+                "top": [{"name": n, "score": round(float(embed_hits[n]["score"]), 4),
+                         "similarity": round(float(embed_hits[n]["similarity"]), 4),
+                         "health": float(embed_hits[n]["health"])}
+                        for n in sorted(embed_hits, key=lambda k: -float(embed_hits[k]["score"]))[:5]],
+            },
             "note": note,
         }
 
