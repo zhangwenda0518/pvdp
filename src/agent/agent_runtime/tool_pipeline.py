@@ -24,15 +24,19 @@ from .approval import evaluate_mutating_call
 from . import query_cache
 from .citations import CitationRegistry
 from .envelope import compact_json
+from .evidence_contract import is_evidence_tool, tool_result_evidence_card
 from .recovery import next_steps_for
 from .registry import CallContext, ToolRegistry
 from .review import summarize_query
 from .tool_presentation import (_build_display, _bounded_tool_text, _tool_evidence,
                                 summarize_call_arguments)
+from .tool_intelligence import TOOL_HEALTH
 
 DEFAULT_TOOL_CAP = 6
 MAX_TURN_TOOL_RESULT_CHARS = 240_000
 DEFAULT_TOOL_TIMEOUT_S = 45.0
+DEFAULT_TOOL_RETRIES = 1
+DEFAULT_RETRY_BACKOFF_S = 0.15
 CACHEABLE_READ_ONLY = {
     'pvdp_dictionary', 'pvdp_dashboard', 'pvdp_visual_evidence', 'pvdp_output_guide',
     'api_catalog', 'dataset_query', 'aggregate_dataset', 'resolve_virus_name',
@@ -43,6 +47,11 @@ CACHEABLE_READ_ONLY = {
 # nested loop) are not run in parallel even though they are marked read-only.
 NON_PARALLEL_TOOLS = frozenset({
     "tool_search", "load_skill", "literature_subagent",
+})
+RETRYABLE_ERROR_CODES = frozenset({
+    "tool_timeout", "upstream_timeout", "upstream_unavailable", "network_error",
+    "connection_error", "rate_limited", "http_408", "http_429", "http_500",
+    "http_502", "http_503", "http_504", "temporarily_unavailable",
 })
 DEFAULT_TOOL_PARALLELISM = 4
 DEFAULT_TOOL_CACHE_TTL_S = 180.0
@@ -107,7 +116,8 @@ class ToolPipeline:
                  emit: Optional[Callable[[str, Dict[str, Any]], Any]] = None,
                  approval_policy: str = "ask",
                  plan_mode: bool = False,
-                 tool_timeout_s: Optional[float] = None):
+                 tool_timeout_s: Optional[float] = None,
+                 extra_context: Optional[Dict[str, Any]] = None):
         self.registry = registry
         self.allowed_names = set(allowed_names) if allowed_names is not None else None
         self.confirm_mutating = bool(confirm_mutating)
@@ -120,6 +130,30 @@ class ToolPipeline:
             except ValueError:
                 tool_timeout_s = DEFAULT_TOOL_TIMEOUT_S
         self.tool_timeout_s = max(0.0, float(tool_timeout_s))
+        try:
+            self.tool_retries = max(0, min(3, int(
+                os.environ.get("PVDB_AGENT_TOOL_RETRIES", str(DEFAULT_TOOL_RETRIES)))))
+        except (TypeError, ValueError):
+            self.tool_retries = DEFAULT_TOOL_RETRIES
+        try:
+            self.retry_backoff_s = max(0.0, min(5.0, float(
+                os.environ.get("PVDB_AGENT_TOOL_RETRY_BACKOFF_S",
+                               str(DEFAULT_RETRY_BACKOFF_S)))))
+        except (TypeError, ValueError):
+            self.retry_backoff_s = DEFAULT_RETRY_BACKOFF_S
+        self.circuit_breaker = os.environ.get(
+            "PVDB_AGENT_TOOL_CIRCUIT_BREAKER", "0").strip().lower() not in (
+                "", "0", "false", "no", "off")
+        try:
+            self.circuit_threshold = max(2, min(10, int(
+                os.environ.get("PVDB_AGENT_TOOL_CIRCUIT_THRESHOLD", "3"))))
+        except (TypeError, ValueError):
+            self.circuit_threshold = 3
+        try:
+            self.circuit_cooldown_s = max(1.0, min(600.0, float(
+                os.environ.get("PVDB_AGENT_TOOL_CIRCUIT_COOLDOWN_S", "30"))))
+        except (TypeError, ValueError):
+            self.circuit_cooldown_s = 30.0
         raw_parallel = os.environ.get("PVDB_AGENT_PARALLEL_TOOLS", "1").strip().lower()
         self.parallel_tools = raw_parallel not in ("0", "false", "no", "off")
         try:
@@ -142,6 +176,7 @@ class ToolPipeline:
         self.default_cap = max(1, int(default_cap))
         self.token_id = token_id
         self.snapshot = snapshot
+        self.extra_context = dict(extra_context) if isinstance(extra_context, dict) else None
         self.citation_registry = citation_registry or CitationRegistry()
         self.emit = emit
         self.total_tool_result_chars = 0
@@ -362,6 +397,26 @@ class ToolPipeline:
                     is_error = True
                     break
 
+        # Optional circuit breaker for flaky network tools.  It is disabled by
+        # default to preserve deterministic local/test behavior; production
+        # deployments can enable it with PVDB_AGENT_TOOL_CIRCUIT_BREAKER=1.
+        if (not is_error and self.circuit_breaker and tool is not None
+                and tool.read_only and not tool.destructive
+                and str(tool.cost_class or "") == "network"):
+            try:
+                open_now = TOOL_HEALTH.circuit_open(
+                    name, threshold=self.circuit_threshold,
+                    cooldown_s=self.circuit_cooldown_s)
+            except Exception:
+                open_now = False
+            if open_now:
+                error_code = "circuit_open"
+                text = _error_payload(
+                    error_code,
+                    "Tool %s is temporarily paused after repeated upstream failures." % name,
+                    tool=name)
+                is_error = True
+
         # -- memo / execution eligibility ----------------------------------
         from_persistent_cache = False
         persistent_cache_key: Optional[str] = None
@@ -404,8 +459,18 @@ class ToolPipeline:
                 error_code = "deadline_exceeded"
             elif not cached and not from_persistent_cache:
                 self.tool_cap_counts[name] = self.tool_cap_counts.get(name, 0) + 1
+                ctx_extra = {"deadline": deadline, "cancel_event": cancel_event,
+                             "workspace_state": None, "emit": self.emit,
+                             "step": step_no, "call_id": call_id}
+                if isinstance(self.extra_context, dict):
+                    if "workspace_state" in self.extra_context:
+                        # Combined server context: keep workspace_state as the
+                        # live state tree and expose sibling keys (project_id).
+                        ctx_extra.update(self.extra_context)
+                    else:
+                        ctx_extra["workspace_state"] = self.extra_context
                 ctx = CallContext(token_id=self.token_id, snapshot=self.snapshot,
-                                  extra={"deadline": deadline, "cancel_event": cancel_event})
+                                  extra=ctx_extra)
                 timeout_s = self.tool_timeout_s
                 if tool is not None and tool.timeout_ms:
                     # Explicit per-tool budget overrides the pipeline default
@@ -429,7 +494,7 @@ class ToolPipeline:
             "persistent_cache_key": persistent_cache_key,
             "cacheable": cacheable, "cache_key": cache_key, "ctx": ctx,
             "timeout_s": timeout_s, "should_run": should_run, "executed": False,
-            "elapsed_ms": elapsed_ms,
+            "elapsed_ms": elapsed_ms, "retry_count": 0,
         }
 
     def _run_call(self, state: Dict[str, Any]) -> Tuple[str, bool, bool, Optional[float], Optional[str]]:
@@ -437,28 +502,63 @@ class ToolPipeline:
         args = state["args"]
         ctx = state["ctx"]
         timeout_s = state["timeout_s"]
+        tool = state.get("tool")
+        retryable_tool = bool(tool is not None and tool.read_only and tool.idempotent
+                              and not tool.destructive)
+        deadline = (ctx.extra or {}).get("deadline") if ctx is not None else None
         started = time.perf_counter()
         executed = False
         text = ""
         is_error = False
         error_code: Optional[str] = None
-        try:
-            if timeout_s > 0:
-                text, is_error = _call_with_timeout(
-                    lambda: self.registry.call(name, args if isinstance(args, dict) else {}, ctx),
-                    timeout_s)
-            else:
-                text, is_error = self.registry.call(
-                    name, args if isinstance(args, dict) else {}, ctx)
-            executed = True
-        except TimeoutError:
-            text = compact_json({"error": {
-                "code": "tool_timeout",
-                "message": "Tool %s exceeded its %.1fs timeout." % (name, timeout_s),
-                "next_steps": next_steps_for("tool_timeout", tool=name)}})
-            is_error = True
-            error_code = "tool_timeout"
-            executed = True
+        max_attempts = 1 + (self.tool_retries if retryable_tool else 0)
+        for attempt in range(max_attempts):
+            state["retry_count"] = attempt
+            if attempt and self.retry_backoff_s:
+                delay = self.retry_backoff_s * (2 ** min(attempt - 1, 2))
+                if deadline is not None:
+                    delay = min(delay, max(0.0, float(deadline) - time.time()))
+                if delay > 0:
+                    time.sleep(delay)
+            attempt_timeout = timeout_s
+            if deadline is not None:
+                remaining = float(deadline) - time.time()
+                if remaining <= 0:
+                    text = _error_payload("deadline_exceeded",
+                                          "Tool call exceeded the request deadline.", tool=name)
+                    is_error, error_code = True, "deadline_exceeded"
+                    break
+                attempt_timeout = min(attempt_timeout, max(0.05, remaining)) if attempt_timeout > 0 else remaining
+            try:
+                if attempt_timeout > 0:
+                    text, is_error = _call_with_timeout(
+                        lambda: self.registry.call(name, args if isinstance(args, dict) else {}, ctx),
+                        attempt_timeout)
+                else:
+                    text, is_error = self.registry.call(
+                        name, args if isinstance(args, dict) else {}, ctx)
+                executed = True
+            except TimeoutError:
+                text = compact_json({"error": {
+                    "code": "tool_timeout",
+                    "message": "Tool %s exceeded its %.1fs timeout." % (name, attempt_timeout),
+                    "next_steps": next_steps_for("tool_timeout", tool=name)}})
+                is_error = True
+                error_code = "tool_timeout"
+                executed = True
+            if error_code is None and is_error:
+                payload = _safe_json(text)
+                if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+                    error_code = str(payload["error"].get("code") or "error")
+                else:
+                    error_code = "error"
+            if not is_error:
+                break
+            if (attempt + 1) >= max_attempts or error_code not in RETRYABLE_ERROR_CODES:
+                break
+            # Clear the previous code before the next attempt; a successful
+            # retry must not inherit the first transient error.
+            error_code = None
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 1)
         if (state.get("cacheable") and not is_error and state.get("cache_key") is not None
                 and len(self.memo) < 24):
@@ -571,6 +671,30 @@ class ToolPipeline:
             trace_entry, trace_extra = self._trace_from_payload(
                 step_no, name, bool(is_error), elapsed_ms, observed_payload)
 
+        evidence_card: Optional[Dict[str, Any]] = None
+        if (executed and not cached and not pending_confirmation
+                and name and is_evidence_tool(name)):
+            try:
+                card_payload = observed_payload if observed_payload is not None else str(text or "")
+                evidence_card = tool_result_evidence_card(
+                    name, args if isinstance(args, dict) else {}, card_payload,
+                    is_error=bool(is_error), error_code=str(error_code or ""),
+                    cached=False,
+                )
+            except Exception:
+                evidence_card = None
+
+        # Live tool health: only real executions count (not cache hits, not
+        # approvals pending, not guard denials that never ran the handler).
+        if executed and not cached and not pending_confirmation and name:
+            try:
+                TOOL_HEALTH.record(
+                    name, success=not bool(is_error),
+                    latency_ms=float(elapsed_ms or 0.0),
+                    error_code=str(error_code or ""))
+            except Exception:
+                pass
+
         outcome: Dict[str, Any] = {
             "step": step_no,
             "call_id": call_id,
@@ -584,6 +708,7 @@ class ToolPipeline:
             "pending_call": pending_call,
             "cached": cached,
             "executed": executed,
+            "retry_count": int(state.get("retry_count") or 0),
             "elapsed_ms": elapsed_ms,
             "cap_event": cap_event,
             "observed_payload": observed_payload,
@@ -600,6 +725,10 @@ class ToolPipeline:
             "call_view": call_view,
             "trace_entry": trace_entry,
             "fresh_citations": fresh_citations,
+            "evidence_card": evidence_card,
+            "panel_events_emitted": int(
+                ((state.get("ctx").extra if state.get("ctx") is not None else {}) or {}).get(
+                    "panel_events_emitted") or 0),
             **trace_extra,
         }
         for observer in self.observers:
