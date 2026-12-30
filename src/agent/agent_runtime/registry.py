@@ -239,11 +239,35 @@ class ToolRegistry:
         return self.restricted(allowed_names)
 
     # -- views -----------------------------------------------------------
+    @staticmethod
+    def _mcp_output_schema(tool: Any) -> Dict[str, Any]:
+        """Envelope outputSchema exposed to MCP clients.
+
+        Tool handlers return the uniform envelope {tool,data,provenance,limits,notes};
+        when a tool declares a tighter inner data schema, embed it under data.
+        """
+        data_schema = tool.output_schema if isinstance(getattr(tool, "output_schema", None), dict) else {}
+        return {
+            "type": "object",
+            "properties": {
+                "tool": {"type": "string"},
+                "data": data_schema or {},
+                "provenance": {"type": "object"},
+                "limits": {"type": "object"},
+                "notes": {"type": "array"},
+                "snapshot": {"type": "string"},
+            },
+            "required": ["tool", "data"],
+            "additionalProperties": True,
+        }
+
     def mcp_tools(self, *, read_only_only: bool = False) -> List[Any]:
         """Return ``mcp.types.Tool`` objects for the lowlevel MCP server.
 
         ``read_only_only`` filters to tools a ``read``-scoped token may use
-        (read-only and non-destructive).
+        (read-only and non-destructive). Every tool publishes an outputSchema
+        (envelope contract) so external clients can parse stable structured
+        results.
         """
         from mcp import types
         out = []
@@ -255,6 +279,7 @@ class ToolRegistry:
                 description=t.description,
                 inputSchema=t.input_schema,
                 annotations=types.ToolAnnotations(**t.mcp_annotations()),
+                outputSchema=self._mcp_output_schema(t),
             ))
         return out
 
