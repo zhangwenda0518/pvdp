@@ -45,6 +45,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .agent_loop import AgentLoop, LLMError
+from .result_summary import summarize_analysis_result, summarize_tool_steps
 from . import query_cache
 from .citations import MARKER_RE, strip_code_spans
 from .verification import describe_evidence_scope, verify_answer
@@ -67,7 +68,9 @@ MAX_STDOUT_CHARS = 4000
 MAX_STDERR_CHARS = 4000
 MAX_EVIDENCE_FILE_CHARS = 90000
 MAX_EVIDENCE_PROMPT_CHARS = 16000
-MAX_DEEP_STEPS = 4
+# Deep analysis explicitly relaxes the normal AgentLoop production step default
+# (16) for its bounded evidence-gathering loop; callers may lower it per run.
+MAX_DEEP_STEPS = 24
 DEFAULT_EVIDENCE_CACHE_TTL_S = 600.0
 DEFAULT_MAX_ATTACHMENT_CHARS = 24000
 MAX_DIGEST_ATTACHMENT_CHARS = 1800
@@ -1232,7 +1235,11 @@ def run_deep_analysis(question: str, *, llm: Any, registry: Any,
                       deadline: Optional[float] = None,
                       cancel_event: Optional[Any] = None,
                       trace_id: str = "",
-                      lazy_tools: bool = False) -> Dict[str, Any]:
+                      lazy_tools: bool = False,
+                      include_ai_summary: bool = False,
+                      checkpoint: Optional[Dict[str, Any]] = None,
+                      checkpoint_saver: Optional[Callable[[Dict[str, Any]], Any]] = None
+                      ) -> Dict[str, Any]:
     question = str(question or "").strip()
     if not question:
         raise ValueError("question is required")
@@ -1391,6 +1398,7 @@ def run_deep_analysis(question: str, *, llm: Any, registry: Any,
                 system_extra=research_extra, history_summary=history_summary,
                 enable_revision=False, capture_observed=True,
                 deadline=deadline, cancel_event=cancel_event,
+                checkpoint=checkpoint, checkpoint_saver=checkpoint_saver,
             )
             research_observed = research.pop("_observed", []) or []
             research_steps = research.get("steps") or []
@@ -1650,6 +1658,7 @@ def run_deep_analysis(question: str, *, llm: Any, registry: Any,
         "token_usage": research.get("token_usage") or {},
         "claims": verification.get("claims") if isinstance(verification.get("claims"), list) else [],
         "conflicts": verification.get("conflicts") if isinstance(verification.get("conflicts"), list) else [],
+        "resumed_from_checkpoint": bool(research.get("resumed_from_checkpoint")),
     })
     if verification.get("downgraded"):
         out["answer_status"] = "unverified"
@@ -1659,4 +1668,30 @@ def run_deep_analysis(question: str, *, llm: Any, registry: Any,
         out["answer_status"] = "warning"
     else:
         out["answer_status"] = "unverified"
+    if include_ai_summary and out.get("answer"):
+        summary_observed = list(research_observed) + [{
+            "tool": "deep_analysis_sandbox",
+            "payload": {"data": result_obj} if result_obj is not None else {},
+            "text": json.dumps(result_obj or {}, ensure_ascii=False, default=str),
+            "is_error": not bool(exec_result.get("ok")),
+        }]
+        try:
+            out["ai_summary"] = summarize_analysis_result(
+                llm,
+                question=question,
+                answer=str(out.get("answer") or ""),
+                steps=steps,
+                observed=summary_observed,
+                source_merges=(),
+            )
+        except Exception:
+            out["ai_summary"] = None
+        try:
+            tool_summaries = summarize_tool_steps(
+                llm, question=question, steps=steps, observed=summary_observed)
+            for _step, _summary in zip(steps, tool_summaries):
+                if isinstance(_step, dict) and isinstance(_summary, dict):
+                    _step["tool_summary"] = _summary
+        except Exception:
+            pass
     return out
