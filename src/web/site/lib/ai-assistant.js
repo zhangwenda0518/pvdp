@@ -287,6 +287,12 @@
     '#pvai-presets{display:flex;flex-wrap:wrap;gap:4px;padding:6px 10px;border-bottom:1px solid #eee;background:#fafafa}',
     '#pvai-presets .pvai-pq{background:#fff;border:1px solid #dee2e6;border-radius:14px;padding:3px 10px;font-size:12px;cursor:pointer;color:#555;white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis;transition:all .2s}',
     '#pvai-presets .pvai-pq:hover{background:#1a5276;color:#fff;border-color:#1a5276}',
+    '#pvai-page-strip{margin:6px 10px 0;padding:7px 9px;border:1px solid #d5e7ec;border-radius:9px;background:#f4faf9;font-size:11px;line-height:1.45;color:#24485f}',
+    '#pvai-page-strip .pvai-pc-head{font-weight:700;color:#0f5f56;margin-bottom:2px;overflow-wrap:anywhere}',
+    '#pvai-page-strip .pvai-pc-meta{color:#5c7484;overflow-wrap:anywhere}',
+    '#pvai-page-strip .pvai-pc-acts{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}',
+    '#pvai-page-strip .pvai-pc-acts button{border:1px solid #b9d7dc;background:#fff;color:#0d635b;border-radius:999px;padding:2px 8px;font-size:10.5px;cursor:pointer;font-family:inherit}',
+    '#pvai-page-strip .pvai-pc-acts button:hover{background:#e7f6f3;border-color:#66b7aa}',
     '#pvai-msgs{flex:1;overflow-y:auto;padding:10px;max-height:360px}',
     '#pvai-msgs .pvai-msg{margin:4px 0;padding:8px 12px;border-radius:12px;font-size:15px;line-height:1.65;max-width:90%;word-break:break-word;white-space:pre-wrap}',
     '#pvai-msgs .pvai-user{background:#1a5276;color:#fff;margin-left:auto}',
@@ -497,7 +503,7 @@
     panel.setAttribute('aria-label', t('PVDP AI Assistant', 'PVDP AI 助手'));
   }
   panel.innerHTML =
-    '<div class="pvai-header"><span class="pvai-ttl"><img class="pvai-avatar" src="/assets/brand/mascot.png" alt="" onerror="this.remove()"><span data-i18n="' + I18N_TITLE + '">' + t('PVDP AI Assistant', 'PVDP AI 助手') + '</span></span>' +
+    '<div class="pvai-header"><span class="pvai-ttl"><img class="pvai-avatar" src="/assets/brand/mascot.png" alt=""><span data-i18n="' + I18N_TITLE + '">' + t('PVDP AI Assistant', 'PVDP AI 助手') + '</span></span>' +
     '<span class="pvai-btns"><span class="pvai-modes" data-pvai="modes">' +
     '<button type="button" data-pvai="mode-toggle" class="pvai-mode-cur" aria-haspopup="menu" aria-expanded="false" data-i18n-title="Answer mode|回答模式" title="' + t('Answer mode: Auto', '回答模式：自动') + '"><span data-pvai="mode-cur-label">' + t('Auto', '自动') + '</span><span class="pvai-mode-caret" aria-hidden="true">▾</span></button>' +
     '<span class="pvai-mode-menu" role="menu">' +
@@ -516,11 +522,15 @@
     '<button id="pvai-save" data-i18n="Save|保存">' + t('Save', '保存') + '</button>' +
     '<a href="/agent/" target="_blank" rel="noopener" data-i18n="Agent workspace|智能体工作区" style="font-size:13px;color:#006c62;background:#e6f6f2;padding:5px 8px;border-radius:8px;margin-left:6px;white-space:nowrap">' + t('Agent workspace', '智能体工作区') + ' ↗</a>' +
     '</div></div>' +
+    '<div id="pvai-page-strip" hidden></div>' +
     '<div id="pvai-presets"></div>' +
     '<div id="pvai-msgs"></div>' +
     '<div id="pvai-inputrow"><input id="pvai-input" data-i18n-aria="Message PVDP AI|向 PVDP AI 提问" aria-label="' + t('Message PVDP AI', '向 PVDP AI 提问') + '" placeholder="' + t(I18N_PH.split('|')[0], I18N_PH.split('|')[1]) + '" data-i18n-ph="' + I18N_PH + '">' +
     '<button type="button" id="pvai-stop" data-i18n="Stop|停止" data-pvai="stop" class="pvai-stopbtn" hidden>' + t('Stop', '停止') + '</button>' +
     '<button id="pvai-send" data-i18n="Send|发送">' + t(I18N_SEND.split('|')[0], I18N_SEND.split('|')[1]) + '</button></div>';
+
+  var avatarImg = panel.querySelector('.pvai-avatar');
+  if (avatarImg) avatarImg.addEventListener('error', function () { avatarImg.remove(); });
 
   if (INLINE) {
     panel.className = 'pvai-inline';
@@ -1028,7 +1038,7 @@
     btn.setAttribute('aria-expanded', String(open));
     if (!open) { closeModeMenu(); btn.focus({ preventScroll: true }); }
     if (!open && panel.classList.contains('pvai-show-tasks')) window.PVDB_tasks.toggle(false);
-    if (open) positionPanel();
+    if (open) { positionPanel(); renderAssistantPageStrip(); }
     if (open && !msgs.childElementCount) {
       greetEl = addMsg('system', t(I18N_GREET.split('|')[0], I18N_GREET.split('|')[1]));
       greetEl.setAttribute('data-i18n', I18N_GREET);
@@ -1486,7 +1496,7 @@
     if (window.PVDBLocalWorkbench) return Promise.resolve(window.PVDBLocalWorkbench);
     return new Promise(function (resolve, reject) {
       var s = document.createElement('script');
-      s.src = '/lib/local-workbench.js?v=20261218d';
+      s.src = '/lib/local-workbench.js?v=db51bd52e0fe';
       s.onload = function () {
         if (window.PVDBLocalWorkbench) resolve(window.PVDBLocalWorkbench);
         else reject(new Error('local workbench failed to load'));
@@ -1536,12 +1546,43 @@
       var card = el('div', 'pvai-pres-card');
       var type = String(it.type || 'raw');
       var snap = it.snapshot ? (' · snapshot ' + String(it.snapshot)) : '';
+      if (type === 'review') {
+        card.appendChild(el('div', 'pvai-pres-head',
+          t('Data used · filters · evidence', '用到的数据 · 筛选条件 · 证据') + snap));
+        (Array.isArray(it.items) ? it.items : []).forEach(function (x) {
+          if (!x || typeof x !== 'object') return;
+          var bits = [];
+          if (x.tool) bits.push(String(x.tool));
+          var q = x.query && typeof x.query === 'object' ? x.query : {};
+          if (q.dataset) bits.push('data ' + q.dataset + (q.compare ? ' ↔ ' + q.compare : ''));
+          if (q.filters && Object.keys(q.filters).length) bits.push('filters ' + JSON.stringify(q.filters));
+          if (q.q) bits.push('q=' + q.q);
+          if (x.snapshot) bits.push('snapshot ' + x.snapshot);
+          if (x.total != null) bits.push('total ' + x.total);
+          if (x.returned_rows != null) bits.push('rows ' + x.returned_rows);
+          if (bits.length) card.appendChild(el('div', 'pvai-pres-meta', bits.join(' · ')));
+        });
+        var rcc = it.claims && it.claims.counts ? it.claims.counts : null;
+        if (rcc && rcc.total) card.appendChild(el('div', 'pvai-pres-meta',
+          t('Claims: ', '结论核验：') + rcc.total + t(' · supported ', ' · 有据 ') + (rcc.supported || 0) +
+          t(' · unsupported ', ' · 无据 ') + (rcc.unsupported || 0)));
+      }
       if (type === 'table') {
         var total = it.total;
         var head = t('Table', '表格') + ' · ' + (it.dataset || it.tool || '') +
           (total != null ? (' · total ' + String(total)) : '') +
           (it.returned != null ? (' · shown ' + String(it.returned)) : '') + snap;
         card.appendChild(el('div', 'pvai-pres-head', head));
+        var ct = it.contract && typeof it.contract === 'object' ? it.contract : {};
+        var ctBits = [];
+        if (ct.data_scope) ctBits.push(t('scope ', '范围 ') + ct.data_scope);
+        if (ct.match_rule) ctBits.push(t('rule ', '规则 ') + ct.match_rule);
+        if (ct.applied_filters && Object.keys(ct.applied_filters).length) ctBits.push(t('applied ', '生效 ') + JSON.stringify(ct.applied_filters));
+        if (ct.ignored_filters && ct.ignored_filters.length) ctBits.push(t('ignored ', '忽略 ') + ct.ignored_filters.join(', '));
+        if (ct.selection) ctBits.push(t('selection ', '选择范围 ') + ct.selection);
+        if (ct.dataset_version) ctBits.push('version ' + String(ct.dataset_version).slice(0, 12));
+        if (ct.collection_fingerprint) ctBits.push('set ' + String(ct.collection_fingerprint).slice(0, 10));
+        if (ctBits.length) card.appendChild(el('div', 'pvai-pres-meta', ctBits.join(' · ')));
         var cols = Array.isArray(it.columns) ? it.columns : [];
         var rows = Array.isArray(it.rows) ? it.rows : [];
         if (cols.length && rows.length) {
@@ -1618,6 +1659,45 @@
         if (Array.isArray(it.notes) && it.notes.length) {
           card.appendChild(el('div', 'pvai-pres-note', it.notes.join(' · ')));
         }
+      } else if (type === 'dashboard') {
+        var panels = Array.isArray(it.panels) ? it.panels : [];
+        card.appendChild(el('div', 'pvai-pres-head', t('Visual dashboard', '可视化工作台') +
+          (it.title ? ' · ' + String(it.title) : '') + snap));
+        card.appendChild(el('div', 'pvai-pres-meta',
+          (it.summary || '') + (panels.length ? ((it.summary ? ' · ' : '') + panels.length + ' panels') : '')));
+        var pchips = el('div', 'pvai-pres-chips');
+        panels.slice(0, 10).forEach(function (p) {
+          if (!p || typeof p !== 'object') return;
+          pchips.appendChild(el('span', 'pvai-pres-chip', String(p.title || p.type || p.kind || 'panel')));
+        });
+        if (panels.length) card.appendChild(pchips);
+        var dacts = el('div', 'pvai-pres-actions');
+        var openDash = el('button', '', t('Open in workspace', '在工作台打开'));
+        openDash.onclick = function () {
+          var ctx = assistantPageContext();
+          openAssistantInWorkspace(ctx, t('Open the visual dashboard from the assistant in the workspace.',
+            '在工作台打开助手生成的可视化工作台，并保留当前上下文。'));
+        };
+        dacts.appendChild(openDash);
+        card.appendChild(dacts);
+      } else if (type === 'site_view') {
+        card.appendChild(el('div', 'pvai-pres-head', t('Website view', '网站视图') +
+          ' · ' + String(it.title || it.view || '') + snap));
+        card.appendChild(el('div', 'pvai-pres-meta', String(it.summary || it.note || it.view || '')));
+        var href = safeHref(it.url);
+        if (href) {
+          var va = el('a', 'pvai-pres-link', t('Open view', '打开视图') + ' ↗');
+          va.href = href; va.target = '_blank'; va.rel = 'noopener';
+          card.appendChild(va);
+        }
+        var vacts = el('div', 'pvai-pres-actions');
+        var openViewBtn = el('button', '', t('Continue in workspace', '转到工作台'));
+        openViewBtn.onclick = function () {
+          openAssistantInWorkspace(assistantPageContext(), t('Continue with the website view and current selection.',
+            '继续处理该网站视图与当前选择。'));
+        };
+        vacts.appendChild(openViewBtn);
+        card.appendChild(vacts);
       } else if (type === 'profile') {
         card.appendChild(el('div', 'pvai-pres-head', t('Virus profile', '病毒档案') + ' · ' + String(it.name || '') + snap));
         var sec = it.sections && typeof it.sections === 'object' ? it.sections : {};
@@ -1809,6 +1889,16 @@
       var head = el('div', '', t(I18N_AGENT_CONFIRM.split('|')[0], I18N_AGENT_CONFIRM.split('|')[1]) + ' ' +
         d.pending_calls.map(function (c) { return c && c.tool ? c.tool : '?'; }).join(', '));
       box.appendChild(head);
+      d.pending_calls.forEach(function (c) {
+        if (!c) return;
+        var bits = [];
+        if (c.destination) bits.push(t('Destination: ', '去向：') + c.destination);
+        if (c.cost_class) bits.push(t('Class: ', '类型：') + c.cost_class);
+        if (bits.length) box.appendChild(el('div', 'pvai-pending-detail', bits.join(' · ')));
+        if (c.params && typeof c.params === 'object' && Object.keys(c.params).length) {
+          box.appendChild(el('div', 'pvai-pending-detail', t('Parameters: ', '参数：') + JSON.stringify(c.params)));
+        }
+      });
       var btn = el('button', 'pvai-run', t(I18N_AGENT_RUN.split('|')[0], I18N_AGENT_RUN.split('|')[1]));
       btn.onclick = function () {
         if (btn.disabled) return;
@@ -1847,7 +1937,329 @@
     }
     resetAgentStreamVars();
   }
-  function sendAgent(text, confirmed) {
+  // ---- Full-Agent context bridge: page state, persistent project/conversation, handoff ----
+  function assistantSdkState() {
+    try {
+      return window.PVDPAgent && window.PVDPAgent.getState
+        ? window.PVDPAgent.getState({ includeData: true, activeOnlyData: true }) : null;
+    } catch (e) { return null; }
+  }
+  function assistantSdkSelection() {
+    try {
+      return window.PVDPAgent && window.PVDPAgent.getSelection
+        ? window.PVDPAgent.getSelection() : null;
+    } catch (e) { return null; }
+  }
+  function readAssistantConv() {
+    try { return JSON.parse(localStorage.getItem('pvai_ws_conv') || '{}') || {}; }
+    catch (e) { return {}; }
+  }
+  function writeAssistantConv(value) {
+    try { localStorage.setItem('pvai_ws_conv', JSON.stringify(value || {})); } catch (e) {}
+  }
+  function assistantJson(path, opts) {
+    opts = opts || {};
+    var init = { method: opts.method || 'GET', credentials: 'same-origin',
+      headers: Object.assign({ 'Accept': 'application/json' }, opts.headers || {}) };
+    if (opts.body !== undefined && opts.body !== null) {
+      if (typeof opts.body === 'string') { init.body = opts.body; }
+      else { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.body); }
+    }
+    return fetch(path, init).then(function (r) {
+      return r.text().then(function (txt) {
+        var data = null;
+        try { data = JSON.parse(txt); } catch (e) {}
+        return { ok: r.ok, status: r.status, data: data };
+      });
+    });
+  }
+  async function ensureAssistantConversation() {
+    var stored = readAssistantConv();
+    try {
+      var pr = await assistantJson('/api/agent/projects');
+      var projects = pr.ok && pr.data && Array.isArray(pr.data.projects) ? pr.data.projects : [];
+      var proj = null;
+      if (stored.project_id) proj = projects.filter(function (p) { return p && p.id === stored.project_id; })[0] || null;
+      if (!proj && projects.length) proj = projects[0];
+      if (!proj) {
+        var cp = await assistantJson('/api/agent/projects', { method: 'POST', body: {
+          title: 'AI Assistant Project', description: 'Queries and handoffs from the floating assistant', recipe: 'general' } });
+        proj = cp.ok && cp.data ? cp.data.project : null;
+      }
+      if (!proj || !proj.id) return {};
+      var pid = proj.id;
+      var lr = await assistantJson('/api/agent/conversations?project_id=' + encodeURIComponent(pid));
+      var convs = lr.ok && lr.data && Array.isArray(lr.data.conversations) ? lr.data.conversations : [];
+      var conv = null;
+      if (stored.conversation_id) conv = convs.filter(function (c) { return c && c.id === stored.conversation_id; })[0] || null;
+      if (!conv && convs.length) conv = convs[0];
+      if (!conv) {
+        var nc = await assistantJson('/api/agent/conversations', { method: 'POST', body: { project_id: pid } });
+        conv = nc.ok && nc.data ? nc.data.conversation : null;
+      }
+      if (!conv || !conv.id) return { project_id: pid };
+      stored = { project_id: pid, conversation_id: conv.id };
+      writeAssistantConv(stored);
+      return stored;
+    } catch (e) { return { project_id: stored.project_id || '', conversation_id: stored.conversation_id || '' }; }
+  }
+  function assistantPageContext() {
+    var st = assistantSdkState();
+    var page = (st && st.page) || { path: location.pathname, title: document.title || '', url: location.pathname + location.search };
+    var comps = st && Array.isArray(st.components) ? st.components : [];
+    var active = comps.filter(function (c) { return c && c.id === st.active_component; })[0] || comps[0] || null;
+    var state = active && active.state && typeof active.state === 'object' ? active.state : {};
+    var vdata = active && active.visible_data && typeof active.visible_data === 'object' ? active.visible_data : {};
+    var filters = (st && st.active_filters && typeof st.active_filters === 'object') ? st.active_filters :
+      (state.filters && typeof state.filters === 'object' ? state.filters : {});
+    function pickTotal(obj) {
+      if (!obj || typeof obj !== 'object') return null;
+      if (typeof obj.total_matched === 'number') return obj.total_matched;
+      if (typeof obj.total === 'number') return obj.total;
+      if (obj.meta && typeof obj.meta === 'object') {
+        if (typeof obj.meta.total_matched === 'number') return obj.meta.total_matched;
+        if (typeof obj.meta.total === 'number') return obj.meta.total;
+      }
+      return null;
+    }
+    var total = pickTotal(state);
+    if (total == null) total = pickTotal(vdata);
+    if (total == null && vdata.meta) total = pickTotal(vdata.meta);
+    var sel = st ? st.selected_entity : null;
+    if (!sel && active && active.selection) sel = active.selection;
+    var selLabel = '';
+    if (sel && typeof sel === 'object') selLabel = sel.label || sel.name || sel.value || sel.id || '';
+    else if (sel != null) selLabel = String(sel);
+    var dataset = state.dataset || state.dataset_id || vdata.dataset || (vdata.meta && vdata.meta.dataset) || '';
+    var dataScope = state.data_scope || (state.meta && state.meta.data_scope) || '';
+    var contract = (state.contract && typeof state.contract === 'object') ? state.contract :
+      ((vdata.contract && typeof vdata.contract === 'object') ? vdata.contract : {});
+    var metaObj = (state.meta && typeof state.meta === 'object') ? state.meta :
+      ((vdata.meta && typeof vdata.meta === 'object') ? vdata.meta : {});
+    var datasetVersion = String(contract.dataset_version || metaObj.dataset_version ||
+      state.dataset_version || vdata.dataset_version || '');
+    var dataVersion = String(contract.data_version || metaObj.data_version ||
+      state.data_version || vdata.data_version || '');
+    var collectionFp = String(contract.collection_fingerprint || metaObj.collection_fingerprint || '');
+    var resultFp = String(contract.result_fingerprint || metaObj.result_fingerprint ||
+      (contract.result && contract.result.result_fingerprint) || state.result_fingerprint || '');
+    var resultId = String(contract.result_id || metaObj.result_id ||
+      (contract.result && contract.result.result_id) || '');
+    var matchRule = String(contract.match_rule || metaObj.match_rule || '');
+    var columns = Array.isArray(contract.columns) ? contract.columns :
+      (Array.isArray(state.columns) ? state.columns :
+        (Array.isArray(vdata.columns) ? vdata.columns : (Array.isArray(metaObj.columns) ? metaObj.columns : [])));
+    var queryRecipe = (contract.query_recipe && typeof contract.query_recipe === 'object') ?
+      contract.query_recipe : ((state.query_recipe && typeof state.query_recipe === 'object') ? state.query_recipe : null);
+    var resultObject = (contract.result && typeof contract.result === 'object') ?
+      contract.result : ((state.result && typeof state.result === 'object') ? state.result : null);
+    var app = CONTEXT === 'viruspage' && document.getElementById('app');
+    var slug = app && !app.hidden && app.dataset.profileSlug;
+    var profileSource = slug ? '/viruspage/?v=' + encodeURIComponent(slug) +
+      (location.hash === '#ai' ? '#ai' : '') : '';
+    var conv = readAssistantConv();
+    return {
+      state: st, page: page, active: active, stateObj: state, visibleData: vdata,
+      route: (page && (page.path || page.url)) || location.pathname,
+      filters: filters, filterCount: Object.keys(filters).filter(function (k) { return filters[k] !== '' && filters[k] != null; }).length,
+      total: total, dataset: String(dataset || ''), dataScope: String(dataScope || ''),
+      datasetVersion: datasetVersion, dataVersion: dataVersion,
+      collectionFingerprint: collectionFp, resultFingerprint: resultFp, resultId: resultId,
+      queryRecipe: queryRecipe, resultObject: resultObject, columns: columns, matchRule: matchRule,
+      selection: sel, selectionLabel: selLabel, profileSource: profileSource,
+      projectId: conv.project_id || '', conversationId: conv.conversation_id || ''
+    };
+  }
+  function assistantVisualContext() { return assistantSdkSelection(); }
+  function assistantPromptWithContext(prompt) {
+    var ctx = assistantPageContext();
+    var bits = [];
+    if (ctx.page && ctx.page.path) bits.push('page=' + ctx.page.path);
+    if (ctx.dataset) bits.push('dataset=' + ctx.dataset);
+    if (ctx.dataScope) bits.push('data_scope=' + ctx.dataScope);
+    if (ctx.filterCount) bits.push('filters=' + JSON.stringify(ctx.filters));
+    if (ctx.total != null) bits.push('total_matched=' + ctx.total);
+    if (ctx.selectionLabel) bits.push('selection=' + ctx.selectionLabel);
+    return prompt + (bits.length ? '\n[Current page context: ' + bits.join(' · ') + ']' : '');
+  }
+  function renderAssistantPageStrip() {
+    var box = panel.querySelector('#pvai-page-strip');
+    if (!box) return;
+    var ctx = assistantPageContext();
+    if (!ctx.state && !ctx.page) { box.hidden = true; return; }
+    box.hidden = false;
+    box.replaceChildren();
+    var head = el('div', 'pvai-pc-head');
+    var title = ctx.page.title || ctx.page.path || '';
+    var compTitle = ctx.active && (ctx.active.title || ctx.active.type) ? (ctx.active.title || ctx.active.type) : '';
+    head.textContent = t('Current page: ', '当前页面：') + (title || ctx.page.path) +
+      (compTitle ? ' · ' + compTitle : '');
+    box.appendChild(head);
+    var metaBits = [];
+    metaBits.push(t('Route: ', '路由：') + (ctx.route || '—'));
+    metaBits.push(t('Dataset: ', '数据集：') + (ctx.dataset || '—'));
+    metaBits.push(t('Scope: ', '范围：') + (ctx.dataScope || (ctx.dataset ? 'declared' : t('page only', '仅页面'))));
+    metaBits.push(t('Filters: ', '筛选：') + ctx.filterCount);
+    metaBits.push(t('Matched: ', '匹配：') + (ctx.total != null ? String(ctx.total) : '—'));
+    metaBits.push(t('Selected: ', '已选：') + (ctx.selectionLabel || '—'));
+    if (ctx.dataVersion) metaBits.push(t('Data version: ', '数据版本：') + ctx.dataVersion.slice(0, 48));
+    else if (ctx.datasetVersion) metaBits.push(t('Version: ', '版本：') + ctx.datasetVersion.slice(0, 12));
+    if (ctx.matchRule) metaBits.push(t('Rule: ', '规则：') + ctx.matchRule);
+    if (ctx.resultId) metaBits.push(t('Result: ', '结果：') + ctx.resultId);
+    else if (ctx.resultFingerprint) metaBits.push(t('Result fingerprint: ', '结果指纹：') + ctx.resultFingerprint.slice(0, 12));
+    metaBits.push(t('Project: ', '项目：') + (ctx.projectId || t('not linked', '未关联')));
+    box.appendChild(el('div', 'pvai-pc-meta', metaBits.join(' · ')));
+    if (ctx.resultFingerprint || ctx.collectionFingerprint) {
+      var fpBits = [];
+      if (ctx.collectionFingerprint) fpBits.push('collection_fingerprint=' + ctx.collectionFingerprint);
+      if (ctx.resultFingerprint) fpBits.push('result_fingerprint=' + ctx.resultFingerprint);
+      if (ctx.columns && ctx.columns.length) fpBits.push('columns=' + ctx.columns.length);
+      box.appendChild(el('div', 'pvai-pc-meta', fpBits.join(' · ')));
+    }
+    var acts = el('div', 'pvai-pc-acts');
+    function act(labelEn, labelZh, prompt) {
+      var b = el('button', '', t(labelEn, labelZh));
+      b.type = 'button';
+      b.onclick = function () {
+        closeModeMenu();
+        if (!agentMode) setAgentMode(true);
+        input.value = assistantPromptWithContext(prompt);
+        send();
+      };
+      acts.appendChild(b);
+    }
+    act('Explain these columns', '解释当前字段', '解释当前页面数据集的字段含义、统计单位和缺失值口径；先查元数据，不要猜测。');
+    act('Count all matches', '统计全部匹配', '统计当前页面筛选条件下的全部匹配记录总数和生效条件；使用严格查询契约并报告 dataset_version 与指纹。');
+    act('Compare FULL / REF', '对比 FULL/REF', '比较当前数据集在 FULL 与 REF 范围下的记录数和口径差异；明确适用范围与匹配规则。');
+    act('Chart current page', '绘制当前页面', '把当前页面的筛选结果绘制成图表，并在图上标明数据集、范围、筛选条件和分母口径。');
+    var exportStateBtn = el('button', '', t('Export state JSON', '导出状态 JSON'));
+    exportStateBtn.type = 'button';
+    exportStateBtn.onclick = function () {
+      var record = assistantResultRecord(ctx);
+      var blob = new Blob([JSON.stringify(record, null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = 'PVDP-page-state-' + Date.now() + '.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    };
+    acts.appendChild(exportStateBtn);
+    var saveBtn = el('button', '', t('Save to project', '保存到项目'));
+    saveBtn.type = 'button';
+    saveBtn.onclick = function () { saveAssistantContextToProject(ctx); };
+    acts.appendChild(saveBtn);
+    var openBtn = el('button', '', t('Continue in workspace', '转到工作台'));
+    openBtn.type = 'button';
+    openBtn.onclick = function () { openAssistantInWorkspace(ctx); };
+    acts.appendChild(openBtn);
+    box.appendChild(acts);
+  }
+  function utf8Base64(text) {
+    var bytes = new TextEncoder().encode(text);
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+  function assistantResultRecord(ctx) {
+    var recipe = ctx.queryRecipe && typeof ctx.queryRecipe === 'object' ? ctx.queryRecipe : {
+      schema_version: 'pvdp-query-recipe/1',
+      query_recipe_id: '',
+      dataset_id: ctx.dataset || '',
+      data_scope: ctx.dataScope || '',
+      filters: ctx.filters || {},
+      match_rule: ctx.matchRule || '',
+      selection: 'page',
+      selected_keys: [],
+      fields: ctx.columns || [],
+      sort: null,
+      dataset_version: ctx.datasetVersion || '',
+      collection_fingerprint: ctx.collectionFingerprint || ''
+    };
+    if (ctx.resultObject && typeof ctx.resultObject === 'object' && ctx.resultObject.query_recipe) {
+      return Object.assign({
+        saved_at: new Date().toISOString(),
+        source_page: ctx.profileSource || (ctx.page && ctx.page.path) || '',
+        visual_context: assistantVisualContext(),
+        workspace_state: ctx.state
+      }, ctx.resultObject);
+    }
+    return {
+      schema_version: 'pvdp-result-object/1',
+      schema: 'pvdp-result-object/1',
+      result_id: ctx.resultId || '',
+      query_recipe: recipe,
+      dataset_version: ctx.datasetVersion || '',
+      collection_fingerprint: ctx.collectionFingerprint || '',
+      result_fingerprint: ctx.resultFingerprint || '',
+      total_matched: ctx.total,
+      returned_rows: ctx.total != null ? Number(ctx.total) : null,
+      truncated: false,
+      provenance: {
+        source: 'page_context', source_page: ctx.profileSource || (ctx.page && ctx.page.path) || '',
+        route: ctx.route || '', query_contract: 'pvdp-query-contract/1'
+      },
+      saved_at: new Date().toISOString(),
+      visual_context: assistantVisualContext(),
+      workspace_state: ctx.state
+    };
+  }
+  async function saveAssistantContextToProject(ctx) {
+    var conv = readAssistantConv();
+    if (!conv.project_id) conv = await ensureAssistantConversation();
+    if (!conv.project_id) {
+      addMsg('system', t('Sign in to save results to a project.', '请先登录后保存结果到项目。'));
+      return;
+    }
+    var record = assistantResultRecord(ctx);
+    var stamp = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14);
+    var name = 'query_' + (ctx.dataset || 'page').replace(/[^a-z0-9_.-]+/gi, '_').slice(0, 40) + '_' + stamp + '.json';
+    var res = await assistantJson('/api/agent/projects/' + encodeURIComponent(conv.project_id) + '/artifacts', {
+      method: 'POST', body: {
+        name: name, content: utf8Base64(JSON.stringify(record, null, 2)),
+        source: 'assistant-page-context', conversation: conv.conversation_id || '',
+        snapshot: 'pvdp-query-contract/1'
+      }
+    });
+    if (res.ok && res.data && res.data.ok !== false) {
+      addMsg('system', t('Saved query record to project: ', '已保存查询记录到项目：') + name);
+    } else if (res.status === 401) {
+      addMsg('system', t('Sign in to save results to a project.', '请先登录后保存结果到项目。'));
+    } else {
+      addMsg('system', t('Could not save to project: ', '保存到项目失败：') + ((res.data && res.data.error) || ('HTTP ' + res.status)));
+    }
+  }
+  async function openAssistantInWorkspace(ctx, explicitQuestion) {
+    var conv = readAssistantConv();
+    if (!conv.project_id) conv = await ensureAssistantConversation();
+    var question = explicitQuestion || (ctx && ctx.question) || t(
+      'Continue from the page assistant with the current page selection, filters and query context.',
+      '继续工作台任务：沿用当前页面选择、筛选条件和查询上下文。');
+    var payload = {
+      text: question, question: question,
+      source_page: ctx && (ctx.profileSource || (ctx.page && ctx.page.path)) || location.pathname,
+      project_id: conv.project_id || '',
+      selection: ctx && ctx.selection ? ctx.selection : assistantVisualContext(),
+      visual_context: assistantVisualContext(),
+      workspace_state: ctx && ctx.state ? ctx.state : assistantSdkState(),
+      query: ctx ? {
+        dataset: ctx.dataset, data_scope: ctx.dataScope, filters: ctx.filters,
+        total_matched: ctx.total, selection: ctx.selectionLabel,
+        dataset_version: ctx.datasetVersion, data_version: ctx.dataVersion,
+        match_rule: ctx.matchRule, collection_fingerprint: ctx.collectionFingerprint,
+        result_fingerprint: ctx.resultFingerprint, result_id: ctx.resultId
+      } : {}
+    };
+    var res = await assistantJson('/api/agent/handoff', { method: 'POST', body: { payload: payload } });
+    if (res.ok && res.data && res.data.id) {
+      window.open('/agent/?handoff=' + encodeURIComponent(res.data.id), '_blank', 'noopener');
+    } else {
+      try {
+        sessionStorage.setItem('pvdp.handoff', JSON.stringify({ text: assistantPromptWithContext(question), at: Date.now() }));
+      } catch (e) {}
+      window.open('/agent/#draft', '_blank', 'noopener');
+    }
+  }
+
+  async function sendAgent(text, confirmed) {
     if (!confirmed) addMsg('user', text);
     busy = true;
     agentStopped = false;
@@ -1856,6 +2268,22 @@
     resetAgentStreamVars();
     var key = '';
     try { key = localStorage.getItem('ai_api_key') || ''; } catch (e) {}
+    var visCtx = assistantVisualContext();
+    var pageCtx = assistantPageContext();
+    var convInfo = await ensureAssistantConversation();
+    var requestBase = {
+      message: text,
+      api_key: key,
+      context: CONTEXT,
+      provider_id: 'server',
+      source_page: pageCtx.profileSource || undefined,
+      workspace_state: pageCtx.state || undefined,
+      visual_context: visCtx || undefined,
+      project_id: convInfo.project_id || undefined,
+      conversation_id: convInfo.conversation_id || undefined,
+      conversation: convInfo.conversation_id ? undefined : conv.slice(-8),
+      confirm_mutating: !!confirmed
+    };
     var abort = new AbortController();
     agentAbort = abort;
     var settled = false;
@@ -1863,6 +2291,7 @@
       if (settled) return;
       settled = true;
       finishAgentPayload(d, text);
+      try { renderAssistantPageStrip(); } catch (e) {}
     }
     function handleLine(line) {
       line = String(line || '').trim();
@@ -1922,14 +2351,9 @@
       return fetch('/api/agent/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         signal: abort.signal,
-        body: JSON.stringify({
-          message: text,
-          api_key: key,
-          context: CONTEXT,
-          conversation: conv.slice(-8),
-          confirm_mutating: !!confirmed
-        })
+        body: JSON.stringify(requestBase)
       }).then(readJsonResponse).then(function (res) {
         if (!res.data) {
           finalize({ ok: false, error: res.status === 404
@@ -1943,14 +2367,9 @@
     fetch('/api/agent/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/x-ndjson' },
+      credentials: 'same-origin',
       signal: abort.signal,
-      body: JSON.stringify({
-        message: text,
-        api_key: key,
-        context: CONTEXT,
-        conversation: conv.slice(-8),
-        confirm_mutating: !!confirmed
-      })
+      body: JSON.stringify(requestBase)
     }).then(function (res) {
       if (res.status === 404) return syncFallback();
       if (!res.ok) {
@@ -1992,7 +2411,9 @@
     }
     if (aiMode === 'deep') sendKb(text);
     else if (aiMode === 'site') sendChat(text);
-    else autoSend(text);
+    else if (CONTEXT === 'viruspage' && location.hash === '#ai' && assistantPageContext().profileSource) {
+      sendAgent(text, false);
+    } else autoSend(text);
   }
 
   // Both scripts load independently. Reuse the task companion's actual list
@@ -2248,5 +2669,10 @@
     if (k) document.getElementById('pvai-key').value = k;
     var m = localStorage.getItem('ai_model');
     if (m) document.getElementById('pvai-model').value = m;
+  } catch (e) {}
+  try { renderAssistantPageStrip(); } catch (e) {}
+  try {
+    window.addEventListener('focus', function () { if (open) renderAssistantPageStrip(); });
+    document.addEventListener('pvdp:visual-state', function () { if (open) renderAssistantPageStrip(); });
   } catch (e) {}
 })();
