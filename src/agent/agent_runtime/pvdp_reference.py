@@ -1,5 +1,6 @@
 """PVDP-specific, read-only metadata and QA helpers. No job actions."""
 import csv
+import hashlib
 import json
 import re
 from collections import defaultdict
@@ -397,6 +398,321 @@ def identity(query, directory):
     if vid:
         result['virus_id'] = vid
     return result
+
+
+@lru_cache(maxsize=2)
+def _profile_index(path, stamp):
+    """Use the published page index; never construct file names from user text."""
+    doc = json.loads(path.read_text(encoding='utf-8'))
+    by_slug, by_species = {}, {}
+    for row in doc['entities']:
+        slug = row.get('s')
+        species = norm(row.get('i'))
+        if not species or not isinstance(slug, str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,159}', slug):
+            continue
+        by_slug[slug] = row
+        # An ambiguous match must not silently select the first profile.
+        by_species[species] = None if species in by_species else row
+    return by_slug, by_species
+
+
+def profile_entry(directory, *, slug='', species=''):
+    path = Path(directory) / 'virus_pages' / 'index.json'
+    try:
+        pages, names = _profile_index(path, path.stat().st_mtime_ns)
+        return pages.get(slug) if slug else names.get(norm(species))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+@lru_cache(maxsize=16)
+def _page_bundle(path, stamp):
+    """Published profile bundle by path (the path comes from the public index)."""
+    try:
+        doc = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+_GUIDE_FOOTNOTE_RE = re.compile(r'\[(?:E\d+|\d+(?:\s*[,–\-—]\s*\d+)*)\]')
+
+
+def _clean_guide_text(md, limit):
+    text = _GUIDE_FOOTNOTE_RE.sub('', md or '')
+    text = re.sub(r'[ \t]+', ' ', text).strip()
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    pos = max(cut.rfind('. '), cut.rfind('。'), cut.rfind('\n'))
+    if pos >= int(limit * 0.6):
+        cut = cut[:pos + 1]
+    return cut.rstrip() + '…'
+
+
+def _bundle_db_counts(bundle):
+    """Same formula as scripts/virus_counts.py::db_counts (kept local)."""
+    c = bundle.get('counts') if isinstance(bundle.get('counts'), dict) else {}
+    g = bundle.get('genome') if isinstance(bundle.get('genome'), dict) else {}
+    hosts = bundle.get('hosts') if isinstance(bundle.get('hosts'), dict) else {}
+
+    def pick(*vals):
+        for v in vals:
+            if isinstance(v, int) and not isinstance(v, bool):
+                return v
+        return None
+
+    return {
+        'sequences': pick(g.get('n_full'), c.get('sequences')),
+        'complete_segments': pick(g.get('n_complete'), c.get('complete_segments')),
+        'hosts': pick(c.get('hosts'), hosts.get('total')),
+        'countries': pick(g.get('n_countries'), c.get('countries')),
+        'vectors': pick(c.get('vectors')),
+        'papers': pick(c.get('papers'), g.get('papers')),
+        'diseases': pick(c.get('diseases')),
+        'photos': pick(c.get('photos')),
+        'primers': pick(c.get('primers')),
+        'lamp': pick(c.get('lamp')),
+    }
+
+
+def _guide_count_drift(guide_counts, bundle):
+    current = _bundle_db_counts(bundle) if isinstance(bundle, dict) else {}
+    drift = {}
+    for key, value in (guide_counts or {}).items():
+        cur = current.get(key)
+        if isinstance(value, int) and isinstance(cur, int) and value != cur:
+            drift[key] = {'guide': value, 'current': cur}
+    return drift
+
+
+def profile_guide(directory, profile, lang='en'):
+    """Excerpts from the same published guide file that viruspage/#ai renders.
+
+    This is a cached secondary narrative: numbers in it are compared with the
+    current profile bundle and any drift is surfaced as ``count_drift``.
+    """
+    ident = profile.get('identity') or {}
+    if ident.get('status') not in (None, 'exact') or profile.get('found') is False:
+        return None
+    entry = profile_entry(directory, species=profile.get('ictv_species') or ident.get('species'))
+    if not entry:
+        return None
+    ids = {v for v in (entry.get('virus_id'), profile.get('virus_id'), ident.get('virus_id')) if v}
+    if len(ids) > 1:
+        return None
+    slug = entry['s']
+    bundle_path = Path(directory) / 'virus_pages' / f'{slug}.json'
+    try:
+        bundle = _page_bundle(str(bundle_path), bundle_path.stat().st_mtime_ns)
+    except OSError:
+        bundle = None
+    for language in (('zh', 'en') if lang == 'zh' else ('en', 'zh')):
+        path = Path(directory) / 'virus_ai_guides' / f'{slug}.{language}.json'
+        try:
+            doc = json.loads(path.read_text(encoding='utf-8'))
+        except (ValueError, OSError):
+            continue
+        if (not isinstance(doc, dict) or doc.get('schema') != 'pvdb-virus-ai-guide/1'
+                or doc.get('slug') != slug or norm(doc.get('ictv')) != norm(entry['i'])
+                or doc.get('lang') != language or not isinstance(doc.get('sections'), list)):
+            continue
+        excerpts = {}
+        section_ids = []
+        for section in doc['sections']:
+            if not isinstance(section, dict):
+                continue
+            sid = str(section.get('id') or '')
+            md = section.get('markdown')
+            if sid and isinstance(md, str):
+                section_ids.append(sid)
+            if sid not in ('overview', 'hosts_symptoms'):
+                continue
+            if isinstance(md, str) and md.strip():
+                # The page's local footnotes are not chat citation IDs.
+                excerpts[sid] = _clean_guide_text(md, 1600 if sid == 'overview' else 1200)
+        if not excerpts:
+            continue
+        guide = {
+            'slug': slug, 'url': f'/viruspage/?v={slug}#ai', 'language': language,
+            'status': str(doc.get('status') or 'cached')[:24],
+            'data_version': str(doc.get('data_version') or '')[:32],
+            'generated': str(doc.get('generated') or '')[:40],
+            'section_ids': section_ids[:16],
+            'excerpts': excerpts,
+            'metric_ids': ['host.page_guide_hosts'],
+        }
+        counts = doc.get('db_counts')
+        if isinstance(counts, dict):
+            dbc = {k: counts[k] for k in (
+                'sequences', 'complete_segments', 'hosts', 'countries', 'vectors',
+                'papers', 'diseases', 'photos', 'primers', 'lamp')
+                if isinstance(counts.get(k), int) and not isinstance(counts.get(k), bool)}
+            if dbc:
+                guide['db_counts'] = dbc
+        if doc.get('number_qc'):
+            guide['number_qc'] = str(doc.get('number_qc'))[:40]
+        if isinstance(bundle, dict) and doc.get('data_version'):
+            drift = _guide_count_drift(guide.get('db_counts') or {}, bundle)
+            if drift:
+                guide['count_drift'] = drift
+        return guide
+    return None
+
+
+def host_count_reconciliation(directory, profile, guide=None):
+    """Explain the profile host count vs the hosts.range raw Host_List count.
+
+    Returns one deterministic object so answers do not leave two differently
+    defined host totals (e.g. 137 vs 138) unexplained or interchangeable.
+    """
+    if not isinstance(profile, dict):
+        return None
+    ident = profile.get('identity') or {}
+    species = profile.get('ictv_species') or ident.get('species')
+    entry = profile_entry(directory, species=species)
+    slug = entry.get('s') if entry else None
+    bundle = None
+    if slug:
+        path = Path(directory) / 'virus_pages' / f'{slug}.json'
+        try:
+            bundle = _page_bundle(str(path), path.stat().st_mtime_ns)
+        except OSError:
+            bundle = None
+    sections = profile.get('sections') if isinstance(profile.get('sections'), dict) else {}
+    hosts = sections.get('hosts') if isinstance(sections.get('hosts'), dict) else {}
+    quality = hosts.get('quality') if isinstance(hosts.get('quality'), dict) else {}
+    num_hosts = hosts.get('num_hosts') if isinstance(hosts.get('num_hosts'), int) else None
+    raw_n = hosts.get('host_list_entry_count')
+    if not isinstance(raw_n, int):
+        raw_n = num_hosts
+    profile_n = None
+    bundle_generated = ''
+    if isinstance(bundle, dict):
+        c = bundle.get('counts') if isinstance(bundle.get('counts'), dict) else {}
+        h = bundle.get('hosts') if isinstance(bundle.get('hosts'), dict) else {}
+        profile_n = c.get('hosts') if isinstance(c.get('hosts'), int) else None
+        if profile_n is None and isinstance(h.get('total'), int):
+            profile_n = h.get('total')
+        bundle_generated = str(bundle.get('generated') or '')
+    if profile_n is None and raw_n is None:
+        return None
+    guide_hosts = None
+    guide_version = ''
+    guide_status = ''
+    guide_generated = ''
+    if isinstance(guide, dict):
+        gb = guide.get('db_counts') if isinstance(guide.get('db_counts'), dict) else {}
+        if isinstance(gb.get('hosts'), int):
+            guide_hosts = gb['hosts']
+        guide_version = str(guide.get('data_version') or '')
+        guide_status = str(guide.get('status') or '')
+        guide_generated = str(guide.get('generated') or '')
+    delta = (raw_n - profile_n) if isinstance(raw_n, int) and isinstance(profile_n, int) else None
+    primary = profile_n if isinstance(profile_n, int) else guide_hosts
+    higher = [str(x) for x in (quality.get('higher_level_labels') or []) if str(x).strip()][:12]
+    unresolved = [str(x) for x in (quality.get('unresolved_labels') or []) if str(x).strip()][:20]
+    taxids = quality.get('taxonomy_resolved_taxids')
+    sp_taxids = quality.get('taxonomy_resolved_species_taxids')
+    origin = str(hosts.get('origin') or '')[:60]
+    lit_edges = hosts.get('lit_edge_count') if isinstance(hosts.get('lit_edge_count'), int) else None
+    guide_agrees = guide_hosts is None or (isinstance(profile_n, int) and guide_hosts == profile_n)
+    counts = {
+        'profile_hosts': profile_n,
+        'guide_hosts': guide_hosts,
+        'hosts_range_num_hosts': num_hosts,
+        'hosts_range_host_list_entries': raw_n,
+        'hosts_range_resolved_taxids': taxids,
+        'hosts_range_resolved_species_taxids': sp_taxids,
+        'delta_raw_minus_profile': delta,
+    }
+    counts = {k: v for k, v in counts.items() if v is not None}
+    editions = {
+        'guide_data_version': guide_version,
+        'guide_generated': guide_generated,
+        'guide_status': guide_status,
+        'profile_bundle_generated': bundle_generated,
+    }
+    if isinstance(guide, dict) and isinstance(guide.get('count_drift'), dict) and guide['count_drift']:
+        editions['other_guide_count_drift'] = guide['count_drift']
+    quality_compact = {
+        'origin': origin,
+        'lit_edge_count': lit_edges,
+        'higher_level_labels': higher,
+        'unresolved_labels': unresolved,
+    }
+    quality_compact = {k: v for k, v in quality_compact.items() if v not in (None, '', [])}
+
+    def n(v):
+        return 'unknown' if v is None else str(v)
+
+    en = (
+        f"Two host counts are reported and they measure different units. "
+        f"profile_hosts={n(profile_n)} is the number of distinct normalized plant-host rows in the "
+        f"virus profile dossier (counts.hosts / hosts.total)"
+        + (f"; the page AI Summary db_counts also reports {guide_hosts} (guide data_version {guide_version})" if guide_hosts is not None else "")
+        + ". "
+        f"hosts_range_num_hosts={n(num_hosts)} is hosts.range Num_Hosts: {n(raw_n)} semicolon-separated "
+        f"Host_List labels (metadata + literature-edge labels"
+        + (f"; origin {origin}" if origin else "")
+        + (f"; lit_edge_count {lit_edges}" if isinstance(lit_edges, int) else "")
+        + "), not deduplicated to species. "
+        f"Its hosts.range quality fields mark {len(higher)} higher-level labels and {len(unresolved)} unresolved labels"
+        + (f", and {sp_taxids} labels resolve to species-level taxids" if isinstance(sp_taxids, int) else "")
+        + ". "
+        + (f"Raw label count minus profile host count = {delta:+d}. " if isinstance(delta, int) else "")
+        + "This difference is a counting-definition difference between raw Host_List labels and normalized "
+          "profile host rows"
+        + ("; the guide and the current profile bundle agree on the profile figure." if guide_agrees and guide_hosts is not None else ".")
+        + f" For the profile page's host count use {n(primary)}; if mentioning {n(num_hosts)}, call it "
+          f"'{n(num_hosts)} raw Host_List entries (not deduplicated to species)'. "
+          "Never average the two numbers or present them as an unexplained contradiction."
+    )
+    zh = (
+        f"这里有两个宿主计数，口径不同。profile_hosts={n(profile_n)} 是档案页宿主模块的规范化植物寄主行数"
+        f"（counts.hosts / hosts.total）"
+        + (f"；档案页 AI Summary 的 db_counts 也是 {guide_hosts}（导读 data_version {guide_version}）" if guide_hosts is not None else "")
+        + f"；hosts_range_num_hosts={n(num_hosts)} 是 hosts.range 的 Num_Hosts，即 Host_List 中 {n(raw_n)} 个"
+          f"分号分隔的原始寄主标签（metadata + literature edges"
+        + (f"，origin {origin}" if origin else "")
+        + (f"，lit_edge_count {lit_edges}" if isinstance(lit_edges, int) else "")
+        + f"），未按物种去重。其 quality 字段标出 {len(higher)} 个高阶分类标签、{len(unresolved)} 个未解析标签"
+        + (f"，{sp_taxids} 个标签解析到种级 taxid" if isinstance(sp_taxids, int) else "")
+        + "。"
+        + (f"原始标签数比档案页宿主行数多 {delta}（差 {delta:+d}）。" if isinstance(delta, int) and delta else "")
+        + "这是原始 Host_List 标签与规范化宿主行的口径差异"
+        + ("；导读与当前档案的宿主数一致。" if guide_agrees and guide_hosts is not None else "。")
+        + f"回答档案页宿主数时用 {n(primary)}；提到 {n(num_hosts)} 时必须写成“{n(num_hosts)} 条原始 Host_List 条目（未按物种去重）”。"
+          "不要把两个数字平均，也不要并列成未解释的矛盾。"
+    )
+    if delta is None:
+        status = 'partial'
+    else:
+        status = 'aligned' if delta == 0 else 'definition_difference'
+    return {
+        'status': status,
+        'metric_ids': [
+            'host.profile_hosts',
+            'host.range.raw_host_list_entries',
+            'host.range.resolved_species_taxids',
+            'host.page_guide_hosts',
+        ],
+        'primary_metric_id': 'host.profile_hosts',
+        'counts': counts,
+        'definitions': {
+            'profile_hosts': 'counts.hosts / hosts.total: distinct normalized plant-host rows in the profile dossier (host metadata + curated range resolved to plant taxa).',
+            'hosts_range_raw_labels': 'hosts.range Num_Hosts: semicolon-separated Host_List labels (metadata + literature edges); raw labels, not deduplicated to species.',
+            'hosts_range_resolved_species_taxids': 'distinct species-level NCBI taxids resolved from the raw Host_List labels; a lower bound, not the profile count.',
+        },
+        'hosts_range_quality': quality_compact,
+        'editions': {k: v for k, v in editions.items() if v not in ('', None)},
+        'usage_rule': (
+            f"Profile page host count = {n(primary)}. hosts.range Num_Hosts = {n(num_hosts)} raw Host_List "
+            "entries (not deduplicated to species). Never average or present as an unexplained conflict."
+        ),
+        'explanation_en': en,
+        'explanation_zh': zh,
+    }
 
 
 def label_result(payload, query, directory, profile=False):
@@ -1045,8 +1361,20 @@ def structured_counts(catalog, spec, directory=None):
             den=total if denominator=='table' else selected
             out.append(dict(dataset=dataset,table=total,selected=selected,missing=selected-n,distinct=distinct,
                             duplicates=n-distinct,valid=n,denominator=den,valid_pct=round(n*100/den,4) if den else None,
-                            cache_version='%x-%x'%stamps[path][:2]))
-        result=dict(recipe=spec,results=out,rule='AND equality; trim ASCII spaces; NULL or blank in any key excluded; exact case; valid_pct = valid selected rows / denominator')
+                            cache_version='%x-%x'%stamps[path][:2],
+                            data_scope=r.get('data_scope') or 'not_applicable',
+                            dataset_version=hashlib.sha256(
+                                ('%s|%x-%x' % (dataset, stamps[path][0], stamps[path][1])).encode('utf-8')
+                            ).hexdigest()[:24]))
+        result=dict(recipe=spec,results=out,
+                    match_rule='exact-trim-v1',
+                    filters=dict(filters),
+                    applied_filters=dict(filters),
+                    ignored_filters=[],
+                    total_matched=sum(x['selected'] for x in out) if len(out) == 1 else None,
+                    returned_rows=len(out),
+                    unit='rows',
+                    rule='AND equality; trim ASCII spaces; NULL or blank in any key excluded; exact case; valid_pct = valid selected rows / denominator')
         if other:
             both=db.execute('SELECT count(*) FROM (SELECT * FROM u0 INTERSECT SELECT * FROM u1)').fetchone()[0]
             result.update(shared=both,left_only=out[0]['distinct']-both,right_only=out[1]['distinct']-both)
@@ -1234,11 +1562,15 @@ def register_reference(registry, api, schema, data_dir=None):
         if set(args)=={'dataset'}:
             return _dict(args['dataset'])
         if not args.get('keys'):
+            if any(args.get(k) not in (None, '', {}, []) for k in ('filters', 'compare', 'denominator')):
+                raise ToolError('invalid_arguments',
+                                'keys is required when filters/compare/denominator are supplied; '
+                                'call again with keys=[...] (1-3 column names) or use dataset_query for row counts')
             out = _dict(args['dataset'])
             if isinstance(out, dict):
                 out = dict(out)
-                out['notice'] = ('keys is required for structured counts; filters/compare/denominator '
-                                 'were ignored. Call again with keys=[...] (1-3 column names).')
+                out['notice'] = ('keys is required for structured counts; call again with '
+                                 'keys=[...] (1-3 column names) to count. Use dataset_query for row counts.')
             return out
         spec=dict(args,rule='trim-v1')
         if isinstance(spec.get('keys'), list):
