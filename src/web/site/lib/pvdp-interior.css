@@ -1703,7 +1703,7 @@ html[data-pvdp-view] .pv-resource-index .note { padding: 15px 18px; background: 
     #pvdb-nav:has(#pvdb-nav-badge:not(:empty)) #pvdb-search-trigger kbd { display: none; }
   }
   @media (max-width: 960px) {
-    html[data-pvdp-view] body:has(#pvdb-nav .pv-page-tools) :is(#pvai-btn,#pvdb-help-btn,#pv-rail-open):not([aria-expanded="true"]) { display: none !important; }
+    html[data-pvdp-view] body:has(#pvdb-nav .pv-page-tools) :is(#pvai-btn,#pv-rail-open):not([aria-expanded="true"]) { display: none !important; }
     html[data-pvdp-view] body:has(#pvdb-nav .pv-page-tools) .mrail-fab {
       right: 14px; bottom: max(14px,env(safe-area-inset-bottom)); min-height: 42px;
       font: 600 14px/1.4 var(--pv-ui); border: none; background: var(--pv-teal); box-shadow: 0 3px 12px #103e5729;
