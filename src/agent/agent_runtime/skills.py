@@ -30,12 +30,23 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from .skill_contract import (
+    CONTRACT_VERSION,
+    MAX_DESCRIPTION_CHARS,
+    MAX_INJECT_CHARS,
+    MAX_KEYWORDS,
+    contract_from_meta,
+    contract_payload,
+    contract_tag,
+    validate_contract,
+)
+
 SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,40}$")
 MAX_SKILL_CONTENT = 8000
-MAX_SKILL_DESCRIPTION = 320
-MAX_SKILL_KEYWORDS = 24
+MAX_SKILL_DESCRIPTION = MAX_DESCRIPTION_CHARS
+MAX_SKILL_KEYWORDS = MAX_KEYWORDS
 MAX_CUSTOM_SKILLS = 20
-MAX_INJECT_PER_SKILL = 5600
+MAX_INJECT_PER_SKILL = MAX_INJECT_CHARS
 MAX_INJECT_TOTAL = 17000
 DEFAULT_MAX_SKILLS = 3
 
@@ -102,11 +113,22 @@ def parse_skill_markdown(text: str, *, source: str = "builtin",
     if meta.get("keywords"):
         keywords = [k.strip().lower() for k in re.split(r"[,;]+", meta["keywords"]) if k.strip()]
     desc = str(meta.get("description") or "").strip()
+    contract = contract_from_meta(meta)
+    contract_errors: List[str] = []
+    if contract.get("contract_version"):
+        contract_errors, _warnings, contract = validate_contract(meta, require_v2=True)
     return {
         "name": name,
         "description": desc[:MAX_SKILL_DESCRIPTION],
         "keywords": keywords[:MAX_SKILL_KEYWORDS],
         "version": str(meta.get("version") or "1.0.0")[:20],
+        "contract_version": contract.get("contract_version") or "",
+        "scope": contract.get("scope") or "",
+        "evidence_policy": contract.get("evidence_policy") or "",
+        "citation_policy": contract.get("citation_policy") or "",
+        "mutation_policy": contract.get("mutation_policy") or "",
+        "contract": contract_payload(contract) if contract.get("contract_version") == CONTRACT_VERSION else {},
+        "contract_errors": list(contract_errors),
         "source": source,
         "path": path or "",
         "content": body.strip(),
@@ -158,6 +180,11 @@ def load_builtin_skills(skills_dir: Optional[Path] = None) -> List[Dict[str, Any
             continue
         skill = parse_skill_markdown(text, source="builtin", path=str(md))
         if not skill:
+            continue
+        # A file that opts into Contract v2 must pass validation or it is not
+        # injected at all.  Contractless files remain loadable for backwards
+        # compatibility with custom fixtures; repository lint requires v2.
+        if skill.get("contract_version") and skill.get("contract_errors"):
             continue
         extra = _BUILTIN_KEYWORDS.get(skill["name"], [])
         merged: List[str] = []
@@ -511,8 +538,11 @@ def build_skill_prompt(selected: List[Dict[str, Any]], *,
         if len(content) > budget:
             content = content[:max(1, budget - 1)] + "…"
         used += len(content)
-        parts.append('<skill name="%s" source="%s">\n%s\n</skill>' % (
-            str(skill.get("name") or "skill"), str(skill.get("source") or "builtin"), content))
+        contract_line = contract_tag(skill.get("contract") or {})
+        prefix = (contract_line + "\n") if contract_line else ""
+        parts.append('<skill name="%s" source="%s">\n%s%s\n</skill>' % (
+            str(skill.get("name") or "skill"), str(skill.get("source") or "builtin"),
+            prefix, content))
     if len(parts) == 1:
         return ""
     return "\n\n".join(parts)
