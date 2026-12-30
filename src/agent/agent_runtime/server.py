@@ -179,6 +179,7 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--port", type=int, default=5020)
     parser.add_argument("--token-db", default=os.path.join(here, "agent_tokens.db"))
     parser.add_argument("--tasks-db", default=os.path.join(here, "agent_tasks.db"))
+    parser.add_argument("--workspace-db", default=os.environ.get("PVDB_AGENT_WORKSPACE_DB", ""))
     parser.add_argument("--api-url", default=os.environ.get("PVDB_API_URL", "http://127.0.0.1:5010/api/v1"))
     parser.add_argument("--analyze-url", default=os.environ.get("PVDB_ANALYZE_URL", "http://127.0.0.1:8073"))
     parser.add_argument("--taxablast-url", default=os.environ.get("PVDB_TAXABLAST_URL", "http://127.0.0.1:5031"))
@@ -198,12 +199,28 @@ def main(argv: Optional[list] = None) -> int:
     token_store = TokenStore(args.token_db)
     task_store = TaskStore(args.tasks_db)
     api = ApiClient(base_url=args.api_url)
+    workspace_store = None
+    workspace_db = str(args.workspace_db or "").strip()
+    if not workspace_db:
+        candidate = Path(args.tasks_db).parent / "agent_workspace.db"
+        if candidate.is_file():
+            workspace_db = str(candidate)
+    if workspace_db and Path(workspace_db).is_file():
+        try:
+            tools_dir = Path(__file__).resolve().parents[2] / "tools" / "virus_primer"
+            if str(tools_dir) not in sys.path:
+                sys.path.insert(0, str(tools_dir))
+            from agent_workspace import WorkspaceStore
+            workspace_store = WorkspaceStore(Path(workspace_db))
+        except Exception:
+            workspace_store = None
     registry = build_registry(api=api, task_store=task_store, analyze_url=args.analyze_url,
                               taxablast_url=args.taxablast_url, evolution_url=args.evolution_url,
                               fold_url=args.fold_url, public_base=args.public_base,
                               knowledge_url=args.knowledge_url, primer_url=args.primer_url,
                               identify_url=args.identify_url, docking_url=args.docking_url,
-                              sra_url=args.sra_url, serratus_url=args.serratus_url)
+                              sra_url=args.sra_url, serratus_url=args.serratus_url,
+                              workspace_store=workspace_store)
     app = build_app(registry, token_store, admin_key=args.admin_key, mcp_path=args.mcp_path)
     print("PVDB agent service: http://%s:%d  MCP path: %s  tools: %d"
           % (args.host, args.port, args.mcp_path, len(registry.names())))
