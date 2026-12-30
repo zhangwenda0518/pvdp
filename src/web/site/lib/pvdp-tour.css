@@ -1,0 +1,321 @@
+/* ==========================================================================
+   PVDP page-guide layer — theme for driver.js popovers + the replay button.
+   Loaded after /lib/vendor/driver/driver.css. Only touches elements owned by
+   the tour layer (.pvdp-tour-*, .driver-popover.pvdp-tour-pop).
+   ========================================================================== */
+
+.pvdp-tour-btn {
+  position: fixed;
+  left: 18px;
+  bottom: 86px;
+  z-index: 9990;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 7px 13px 7px 8px;
+  border: 1px solid rgba(15, 118, 110, .28);
+  border-radius: 999px;
+  background: #fff;
+  color: #0f5e58;
+  font: 600 13px/1.2 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+  letter-spacing: .01em;
+  box-shadow: 0 4px 16px rgba(15, 42, 61, .16);
+  cursor: pointer;
+  transition: background .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+
+.pvdp-tour-btn:hover { background: #eaf7f4; box-shadow: 0 6px 20px rgba(15, 42, 61, .22); }
+.pvdp-tour-btn:active { transform: translateY(1px); }
+.pvdp-tour-btn:focus-visible { outline: 2px solid #1f6fa9; outline-offset: 2px; }
+
+.pvdp-tour-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #0f766e;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* driver.js marks <body> while a tour is running; the replay pill steps aside. */
+body.driver-active .pvdp-tour-btn { display: none; }
+
+@media (max-width: 640px) {
+  .pvdp-tour-btn { left: 12px; bottom: 78px; padding: 6px 11px 6px 7px; font-size: 12px; }
+}
+
+@media print { .pvdp-tour-btn { display: none !important; } }
+
+/* ---- driver.js popover, re-skinned with PVDP design tokens ---- */
+
+.driver-popover.pvdp-tour-pop {
+  --driver-popover-font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+  box-sizing: border-box;
+  width: min(380px, calc(100vw - 28px));
+  min-width: 0;
+  max-width: min(380px, calc(100vw - 28px));
+  padding: 18px 20px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(26, 82, 118, .14);
+  background: #fff;
+  color: #16283a;
+  box-shadow: 0 18px 48px rgba(15, 42, 61, .28), 0 2px 8px rgba(15, 42, 61, .12);
+}
+
+.driver-popover.pvdp-tour-pop .driver-popover-title {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #123960;
+  padding-right: 26px;
+}
+
+.driver-popover.pvdp-tour-pop .driver-popover-description {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 1.62;
+  color: #33475b;
+}
+
+.driver-popover.pvdp-tour-pop .driver-popover-close-btn {
+  top: 10px;
+  right: 10px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 20px;
+  line-height: 26px;
+  color: #7b8ea0;
+}
+
+.driver-popover.pvdp-tour-pop .driver-popover-close-btn:hover,
+.driver-popover.pvdp-tour-pop .driver-popover-close-btn:focus-visible {
+  color: #123960;
+  background: #eef4f8;
+}
+
+.driver-popover.pvdp-tour-pop .driver-popover-footer { margin-top: 14px; gap: 10px; }
+
+.driver-popover.pvdp-tour-pop .driver-popover-progress-text {
+  font-size: 12px;
+  color: #5f7080;
+  letter-spacing: .02em;
+}
+
+.driver-popover.pvdp-tour-pop .driver-popover-footer-btn {
+  padding: 6px 13px;
+  border-radius: 8px;
+  border: 1px solid #c9d7e2;
+  background: #fff;
+  color: #1a5276;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.driver-popover.pvdp-tour-pop .driver-popover-footer-btn:hover,
+.driver-popover.pvdp-tour-pop .driver-popover-footer-btn:focus-visible {
+  background: #eef5fa;
+  border-color: #9dbdd3;
+}
+
+.driver-popover.pvdp-tour-pop .driver-popover-next-btn {
+  border-color: #0f766e;
+  background: #0f766e;
+  color: #fff;
+}
+
+.driver-popover.pvdp-tour-pop .driver-popover-next-btn:hover,
+.driver-popover.pvdp-tour-pop .driver-popover-next-btn:focus-visible {
+  background: #0b6a63;
+  border-color: #0b6a63;
+  color: #fff;
+}
+
+/* Site chrome (sticky nav, cookie bar) sits up to z-index 100000; lift the
+   driver overlay above it so the guided step is the only thing in focus. */
+.driver-active .driver-overlay { z-index: 1000000 !important; }
+
+/* While a tour is open the fixed cookie notice must not cover the spotlight
+   target, popover or Next button on small screens. It returns when the tour
+   closes (the replay pill repositions above it at the same time). */
+body.driver-active #pvdb-cookie-notice { display: none !important; }
+
+/* Floating page widgets (agent shortcut, back-to-top) belong to the normal
+   page, not to a guided step. Hide them while the tour is open so they cannot
+   sit inside the spotlight cutout and cover a highlighted control. */
+body.driver-active #pvdb-ask-agent,
+body.driver-active .pvdp-top { display: none !important; }
+
+/* Archeopteryx appends its hover readout directly to <body>. Hide it while a
+   tour is open, but keep its layout box measurable: the viewer clamps the
+   tooltip from offsetWidth during hover, and display:none would make that
+   width 0, leaving a stale tooltip past the right edge after the tour. */
+body.driver-active > .aptx-tip {
+  visibility: hidden !important;
+  opacity: 0 !important;
+}
+
+/* ---- "Page guide settings" footer entry + modal ---- */
+
+.pvdb-tour-settings-wrap { white-space: nowrap; }
+
+.pvdb-tour-settings-link {
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.pvdb-tour-settings-link:hover { color: #0f5e58; }
+.pvdb-tour-settings-link:focus-visible { outline: 2px solid #1f6fa9; outline-offset: 2px; border-radius: 3px; }
+
+.pvdp-tour-settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(10, 27, 43, .58);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+
+.pvdp-tour-settings-backdrop[hidden] { display: none !important; }
+
+.pvdp-tour-settings-card {
+  position: relative;
+  width: min(460px, 100%);
+  max-height: calc(100vh - 36px);
+  max-height: calc(100dvh - 36px);
+  overflow: auto;
+  padding: 22px 22px 18px;
+  border: 1px solid rgba(26, 82, 118, .14);
+  border-radius: 16px;
+  background: #fff;
+  color: #16283a;
+  box-shadow: 0 24px 64px rgba(8, 28, 48, .34), 0 3px 12px rgba(8, 28, 48, .14);
+  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+}
+
+.pvdp-tour-settings-card h2 {
+  margin: 0 34px 8px 0;
+  color: #123960;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.pvdp-tour-settings-hint {
+  margin: 0 0 14px;
+  color: #526577;
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.pvdp-tour-settings-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #718597;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pvdp-tour-settings-close:hover,
+.pvdp-tour-settings-close:focus-visible { background: #eef4f8; color: #123960; }
+
+.pvdp-tour-settings-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 13px;
+  border: 1px solid #dbe6ee;
+  border-radius: 10px;
+  background: #f7fafc;
+  color: #1b3b53;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pvdp-tour-settings-row input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #0f766e;
+}
+
+.pvdp-tour-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 16px;
+}
+
+.pvdp-tour-settings-actions button {
+  flex: 1 1 auto;
+  min-height: 38px;
+  padding: 8px 13px;
+  border: 1px solid #c9d7e2;
+  border-radius: 9px;
+  background: #fff;
+  color: #1a5276;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.pvdp-tour-settings-actions button:hover,
+.pvdp-tour-settings-actions button:focus-visible { background: #eef5fa; border-color: #9dbdd3; }
+
+.pvdp-tour-settings-actions button.primary {
+  border-color: #0f766e;
+  background: #0f766e;
+  color: #fff;
+}
+
+.pvdp-tour-settings-actions button.primary:hover,
+.pvdp-tour-settings-actions button.primary:focus-visible { background: #0b6a63; border-color: #0b6a63; color: #fff; }
+
+.pvdp-tour-settings-actions button:disabled { opacity: .5; cursor: not-allowed; }
+
+@media (max-width: 520px) {
+  .pvdp-tour-settings-backdrop { align-items: flex-end; padding: 10px; }
+  .pvdp-tour-settings-card {
+    width: 100%;
+    max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - 20px);
+    padding: 19px 16px 14px;
+    border-radius: 14px;
+  }
+  .pvdp-tour-settings-actions { flex-direction: column; }
+  .pvdp-tour-settings-actions button { width: 100%; }
+}
