@@ -21,7 +21,9 @@ future kinds can wrap TaxaBLAST/evolution/fold jobs).  A handler receives
 """
 from __future__ import annotations
 
+import heapq
 import json
+import os
 import queue
 import secrets
 import sqlite3
@@ -36,10 +38,61 @@ STATUSES = ("queued", "working", "completed", "failed", "cancelled", "blocked")
 ACTIVE_STATUSES = ("queued", "working")
 TERMINAL_STATUSES = ("completed", "failed", "cancelled")
 REPLYABLE_STATUSES = ("completed", "failed", "cancelled")
+DEFAULT_TASK_MAX_ATTEMPTS = 3
+DEFAULT_TASK_RETRY_BASE_S = 5.0
+DEFAULT_TASK_RETRY_FACTOR = 3.0
+DEFAULT_TASK_RETRY_MAX_S = 300.0
+DEFAULT_TASK_LEASE_SECONDS = 1800.0
+DEFAULT_RETRYABLE_KINDS = (
+    "analyze", "taxablast", "evolution", "fold", "similarity",
+)
+# Kinds that may be re-run after a crashed worker's lease expires even though
+# ordinary handler exceptions for them are not retried by kind.
+DEFAULT_LEASE_RETRY_KINDS = ("agent_session",)
 
 
 class TaskCancelled(Exception):
     """Raised by a handler when it observes the task was cancelled."""
+
+
+class TaskRetryableError(RuntimeError):
+    """Raised by a handler when a failure is transient and retry is safe."""
+
+
+def _env_float(name: str, default: float, minimum: float = 0.0,
+               maximum: float = 86400.0) -> float:
+    try:
+        value = float(os.environ.get(name, "") or default)
+    except (TypeError, ValueError):
+        value = float(default)
+    return max(float(minimum), min(float(maximum), value))
+
+
+def _env_int(name: str, default: int, minimum: int = 1,
+             maximum: int = 10) -> int:
+    try:
+        value = int(os.environ.get(name, "") or default)
+    except (TypeError, ValueError):
+        value = int(default)
+    return max(int(minimum), min(int(maximum), value))
+
+
+def _retryable_kinds_from_env() -> List[str]:
+    raw = str(os.environ.get("PVDB_AGENT_TASK_RETRY_KINDS", "") or "").strip()
+    if not raw:
+        return list(DEFAULT_RETRYABLE_KINDS)
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def _lease_seconds_from_env() -> float:
+    return _env_float("PVDB_AGENT_TASK_LEASE_S", DEFAULT_TASK_LEASE_SECONDS, 5.0, 86400.0)
+
+
+def _lease_retry_kinds_from_env() -> List[str]:
+    raw = str(os.environ.get("PVDB_AGENT_TASK_LEASE_RETRY_KINDS", "") or "").strip()
+    if not raw:
+        return list(DEFAULT_LEASE_RETRY_KINDS)
+    return [part.strip() for part in raw.split(",") if part.strip()]
 
 
 def _now_iso() -> str:
@@ -100,14 +153,18 @@ class TaskStore:
                     finished_at TEXT NOT NULL DEFAULT '',
                     depends_on_json TEXT NOT NULL DEFAULT '[]',
                     claimed_by TEXT NOT NULL DEFAULT '',
-                    claimed_at TEXT NOT NULL DEFAULT ''
+                    claimed_at TEXT NOT NULL DEFAULT '',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    next_run_at TEXT NOT NULL DEFAULT ''
                 )
                 """
             )
             task_columns = {r[1] for r in conn.execute("PRAGMA table_info(agent_tasks)")}
             for col_name, decl in (("depends_on_json", "TEXT NOT NULL DEFAULT '[]'"),
                                    ("claimed_by", "TEXT NOT NULL DEFAULT ''"),
-                                   ("claimed_at", "TEXT NOT NULL DEFAULT ''")):
+                                   ("claimed_at", "TEXT NOT NULL DEFAULT ''"),
+                                   ("attempts", "INTEGER NOT NULL DEFAULT 0"),
+                                   ("next_run_at", "TEXT NOT NULL DEFAULT ''")):
                 if col_name not in task_columns:
                     conn.execute("ALTER TABLE agent_tasks ADD COLUMN %s %s" % (col_name, decl))
             conn.execute(
@@ -140,6 +197,10 @@ class TaskStore:
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_agent_task_events_task ON agent_task_events(task_id, id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_agent_tasks_queue "
+                "ON agent_tasks(status, next_run_at, created_at)"
             )
             # Retire legacy duplicate idempotency keys before enforcing uniqueness:
             # keep the earliest row's key, clear later duplicates so no task is lost.
@@ -193,6 +254,8 @@ class TaskStore:
             "depends_on": _load(row["depends_on_json"], []) if "depends_on_json" in row.keys() else [],
             "claimed_by": (row["claimed_by"] or "") if "claimed_by" in row.keys() else "",
             "claimed_at": (row["claimed_at"] or "") if "claimed_at" in row.keys() else None,
+            "attempts": int(row["attempts"] or 0) if "attempts" in row.keys() else 0,
+            "next_run_at": (row["next_run_at"] or "") if "next_run_at" in row.keys() else "",
         }
 
     # -- CRUD ------------------------------------------------------------
@@ -292,7 +355,8 @@ class TaskStore:
 
     def update(self, token_id: str, task_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
         allowed = {"status", "progress", "stage", "message", "input", "deliverables",
-                   "provenance", "result", "provider_job_id", "error", "finished_at"}
+                   "provenance", "result", "provider_job_id", "error", "finished_at",
+                   "attempts", "next_run_at"}
         sets, vals = [], []
         for key, value in fields.items():
             if key not in allowed:
@@ -418,9 +482,11 @@ class TaskStore:
         with self._session() as conn:
             cur = conn.execute(
                 "UPDATE agent_tasks SET status='working', progress=0, stage='starting', "
-                "message='Started', claimed_by=?, claimed_at=?, updated_at=? "
-                "WHERE task_id=? AND token_id=? AND status='queued'",
-                (str(worker_id or "worker")[:80], now, now, task_id, token_id))
+                "message='Started', claimed_by=?, claimed_at=?, updated_at=?, "
+                "attempts=attempts+1, next_run_at='' "
+                "WHERE task_id=? AND token_id=? AND status='queued' "
+                "AND (next_run_at='' OR next_run_at IS NULL OR next_run_at<=?)",
+                (str(worker_id or "worker")[:80], now, now, task_id, token_id, now))
             if cur.rowcount == 0:
                 return None
             conn.execute(
@@ -497,7 +563,8 @@ class TaskStore:
         with self._session() as conn:
             conn.execute(
                 "UPDATE agent_tasks SET status='queued', progress=0, stage='queued', "
-                "message='Follow-up queued', error='', finished_at='', updated_at=? "
+                "message='Follow-up queued', error='', finished_at='', attempts=0, "
+                "next_run_at='', updated_at=? "
                 "WHERE task_id=? AND token_id=?",
                 (now, task_id, token_id),
             )
@@ -518,7 +585,7 @@ class TaskStore:
         with self._session() as conn:
             conn.execute(
                 "UPDATE agent_tasks SET status='cancelled', message='Cancelled by client', "
-                "finished_at=?, updated_at=? WHERE task_id=? AND token_id=?",
+                "finished_at=?, next_run_at='', updated_at=? WHERE task_id=? AND token_id=?",
                 (now, now, task_id, token_id),
             )
             conn.execute(
@@ -544,6 +611,98 @@ class TaskStore:
         with self._session() as conn:
             rows = conn.execute(sql, params).fetchall()
         return [self._task(r) for r in rows]
+
+    def queued_task_refs(self, *, kinds: Optional[List[str]] = None,
+                         limit: int = 10) -> List[Dict[str, Any]]:
+        """Return queued task ids + owners for polling workers.
+
+        ``token_id`` is only exposed inside this internal worker helper; public
+        task views and tool envelopes remain owner-scoped.
+        """
+        limit = max(1, min(100, int(limit)))
+        now = _now_iso()
+        sql = ("SELECT task_id, token_id, kind, attempts, next_run_at FROM agent_tasks "
+               "WHERE status='queued' AND (next_run_at='' OR next_run_at IS NULL OR next_run_at<=?)")
+        params: List[Any] = [now]
+        clean_kinds = [str(k) for k in (kinds or []) if str(k or "").strip()]
+        if clean_kinds:
+            sql += " AND kind IN (%s)" % ",".join("?" for _ in clean_kinds)
+            params.extend(clean_kinds)
+        sql += " ORDER BY created_at ASC, task_id ASC LIMIT ?"
+        params.append(limit)
+        with self._session() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [{"task_id": r["task_id"], "token_id": r["token_id"],
+                 "kind": r["kind"], "attempts": int(r["attempts"] or 0),
+                 "next_run_at": r["next_run_at"] or ""} for r in rows]
+
+    def stale_working_refs(self, *, lease_seconds: float,
+                           kinds: Optional[List[str]] = None,
+                           limit: int = 20) -> List[Dict[str, Any]]:
+        """Working tasks whose worker stopped heart-beating for ``lease_seconds``.
+
+        ``updated_at`` is refreshed by every progress/update call, so it acts
+        as the worker heartbeat; ``claimed_at`` is the fallback for tasks that
+        never reported progress.
+        """
+        lease = max(1.0, float(lease_seconds or 0.0))
+        cutoff = _iso(time.time() - lease)
+        limit = max(1, min(100, int(limit)))
+        sql = ("SELECT task_id, token_id, kind, attempts, claimed_by, updated_at, claimed_at "
+               "FROM agent_tasks WHERE status='working' "
+               "AND COALESCE(NULLIF(updated_at, ''), NULLIF(claimed_at, ''), '') <> '' "
+               "AND COALESCE(NULLIF(updated_at, ''), claimed_at) <= ?")
+        params: List[Any] = [cutoff]
+        clean_kinds = [str(k) for k in (kinds or []) if str(k or "").strip()]
+        if clean_kinds:
+            sql += " AND kind IN (%s)" % ",".join("?" for _ in clean_kinds)
+            params.extend(clean_kinds)
+        sql += " ORDER BY COALESCE(NULLIF(updated_at, ''), claimed_at) ASC, task_id ASC LIMIT ?"
+        params.append(limit)
+        with self._session() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [{"task_id": r["task_id"], "token_id": r["token_id"], "kind": r["kind"],
+                 "attempts": int(r["attempts"] or 0),
+                 "claimed_by": r["claimed_by"] or "",
+                 "updated_at": r["updated_at"] or "",
+                 "claimed_at": r["claimed_at"] or ""} for r in rows]
+
+    def reclaim_stale_task(self, token_id: str, task_id: str, *,
+                           expected_attempts: int, retry: bool,
+                           next_run_at: str = "", message: str = "",
+                           error: str = "") -> Optional[Dict[str, Any]]:
+        """Atomically requeue or fail a stale ``working`` task.
+
+        Guarded by ``status='working' AND attempts=expected_attempts`` so two
+        workers can never reclaim the same attempt twice.
+        """
+        now = _now_iso()
+        error = str(error or "")[:500]
+        with self._session() as conn:
+            row = conn.execute(
+                "SELECT * FROM agent_tasks WHERE task_id=? AND token_id=?",
+                (task_id, token_id)).fetchone()
+            if (row is None or str(row["status"]) != "working"
+                    or int(row["attempts"] or 0) != int(expected_attempts)):
+                return None
+            if retry:
+                cur = conn.execute(
+                    "UPDATE agent_tasks SET status='queued', progress=0, stage='lease_expired', "
+                    "message=?, error=?, finished_at='', next_run_at=?, updated_at=? "
+                    "WHERE task_id=? AND token_id=? AND status='working' AND attempts=?",
+                    (str(message or "Worker lease expired; requeued")[:500], error,
+                     str(next_run_at or now), now, task_id, token_id, int(expected_attempts)))
+            else:
+                cur = conn.execute(
+                    "UPDATE agent_tasks SET status='failed', stage='lease_expired', "
+                    "message=?, error=?, finished_at=?, next_run_at='', updated_at=? "
+                    "WHERE task_id=? AND token_id=? AND status='working' AND attempts=?",
+                    (str(message or "Failed")[:500], error, now, now,
+                     task_id, token_id, int(expected_attempts)))
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM agent_tasks WHERE task_id=?", (task_id,)).fetchone()
+        return self._task(row)
 
 
 class TaskContext:
@@ -571,13 +730,73 @@ class TaskContext:
 class TaskWorker:
     """Single background daemon thread consuming queued tasks in order."""
 
-    def __init__(self, store: TaskStore, handlers: Optional[Dict[str, Callable]] = None):
+    def __init__(self, store: TaskStore, handlers: Optional[Dict[str, Callable]] = None,
+                 *, poll_kinds: Optional[List[str]] = None,
+                 max_attempts: Optional[int] = None,
+                 retry_base_seconds: Optional[float] = None,
+                 retry_factor: Optional[float] = None,
+                 retry_max_seconds: Optional[float] = None,
+                 retry_kinds: Optional[List[str]] = None,
+                 lease_seconds: Optional[float] = None,
+                 lease_retry_kinds: Optional[List[str]] = None):
         self.store = store
         self.handlers: Dict[str, Callable] = dict(handlers or {})
+        self.poll_kinds = list(poll_kinds) if poll_kinds is not None else None
+        self.max_attempts = (
+            max(1, min(10, int(max_attempts))) if max_attempts is not None
+            else _env_int("PVDB_AGENT_TASK_MAX_ATTEMPTS", DEFAULT_TASK_MAX_ATTEMPTS,
+                          1, 10)
+        )
+        try:
+            self.retry_base_seconds = float(
+                retry_base_seconds if retry_base_seconds is not None
+                else _env_float("PVDB_AGENT_TASK_RETRY_BASE_S",
+                                DEFAULT_TASK_RETRY_BASE_S, 0.0, 3600.0)
+            )
+        except (TypeError, ValueError):
+            self.retry_base_seconds = DEFAULT_TASK_RETRY_BASE_S
+        try:
+            self.retry_factor = float(
+                retry_factor if retry_factor is not None
+                else _env_float("PVDB_AGENT_TASK_RETRY_FACTOR",
+                                DEFAULT_TASK_RETRY_FACTOR, 1.0, 10.0)
+            )
+        except (TypeError, ValueError):
+            self.retry_factor = DEFAULT_TASK_RETRY_FACTOR
+        try:
+            self.retry_max_seconds = float(
+                retry_max_seconds if retry_max_seconds is not None
+                else _env_float("PVDB_AGENT_TASK_RETRY_MAX_S",
+                                DEFAULT_TASK_RETRY_MAX_S, 0.0, 86400.0)
+            )
+        except (TypeError, ValueError):
+            self.retry_max_seconds = DEFAULT_TASK_RETRY_MAX_S
+        self.retry_kinds = set(
+            str(k).strip() for k in (
+                retry_kinds if retry_kinds is not None
+                else _retryable_kinds_from_env()
+            ) if str(k or "").strip()
+        )
+        try:
+            self.lease_seconds = max(1.0, float(
+                lease_seconds if lease_seconds is not None else _lease_seconds_from_env()))
+        except (TypeError, ValueError):
+            self.lease_seconds = DEFAULT_TASK_LEASE_SECONDS
+        self.lease_retry_kinds = set(
+            str(k).strip() for k in (
+                lease_retry_kinds if lease_retry_kinds is not None
+                else _lease_retry_kinds_from_env()
+            ) if str(k or "").strip()
+        )
         self._q: "queue.Queue[str]" = queue.Queue()
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
+        self._poll_interval = 0.0
+        self._next_poll = 0.0
+        self._retry_heap: List[tuple] = []
+        self._retry_seq = 0
+        self._retry_lock = threading.Lock()
 
     def register(self, kind: str, fn: Callable) -> None:
         self.handlers[kind] = fn
@@ -585,10 +804,12 @@ class TaskWorker:
     def enqueue(self, token_id: str, task_id: str) -> None:
         self._q.put(task_id)
 
-    def start(self) -> None:
+    def start(self, *, poll_interval: float = 0.0) -> None:
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return
+            self._poll_interval = max(0.0, float(poll_interval or 0.0))
+            self._next_poll = 0.0
             self._stop.clear()
             self._thread = threading.Thread(target=self._loop, name="pvdb-agent-worker", daemon=True)
             self._thread.start()
@@ -602,8 +823,21 @@ class TaskWorker:
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                task_id = self._q.get(timeout=0.2)
+                task_id = self._q.get(timeout=self._next_wait_seconds())
             except queue.Empty:
+                for retry_id in self._take_due_retries():
+                    try:
+                        self._run_one(retry_id)
+                    except Exception:  # keep the daemon alive
+                        pass
+                now = time.monotonic()
+                if (self._poll_interval > 0 and not self._stop.is_set()
+                        and now >= self._next_poll):
+                    self._next_poll = now + self._poll_interval
+                    try:
+                        self.poll_once(self.poll_kinds)
+                    except Exception:  # keep the daemon alive on transient sqlite errors
+                        pass
                 continue
             if task_id == "__stop__":
                 break
@@ -613,6 +847,114 @@ class TaskWorker:
                 pass
             finally:
                 self._q.task_done()
+
+    def _next_wait_seconds(self) -> float:
+        wait = 0.2
+        now = time.monotonic()
+        with self._retry_lock:
+            if self._retry_heap:
+                wait = min(wait, max(0.01, self._retry_heap[0][0] - now))
+        return wait
+
+    def _schedule_retry(self, task_id: str, delay_seconds: float) -> None:
+        due = time.monotonic() + max(0.0, float(delay_seconds or 0.0))
+        with self._retry_lock:
+            self._retry_seq += 1
+            heapq.heappush(self._retry_heap, (due, self._retry_seq, task_id))
+
+    def _take_due_retries(self) -> List[str]:
+        now = time.monotonic()
+        due_ids: List[str] = []
+        with self._retry_lock:
+            while self._retry_heap and self._retry_heap[0][0] <= now:
+                due_ids.append(heapq.heappop(self._retry_heap)[2])
+        return due_ids
+
+    def _is_retryable(self, kind: str, attempts: int, exc: Exception) -> bool:
+        if attempts >= self.max_attempts:
+            return False
+        if isinstance(exc, TaskRetryableError) or getattr(exc, "task_retryable", False):
+            return True
+        return str(kind or "") in self.retry_kinds
+
+    def _retry_delay_seconds(self, attempts: int) -> float:
+        exponent = max(0, int(attempts or 1) - 1)
+        try:
+            value = self.retry_base_seconds * (self.retry_factor ** exponent)
+        except OverflowError:
+            value = self.retry_max_seconds
+        return max(0.0, min(self.retry_max_seconds, value))
+
+    def poll_once(self, kinds: Optional[List[str]] = None,
+                  limit: int = 10) -> int:
+        """Claim and run queued tasks already persisted in the database.
+
+        Production workers use this to pick up ``dispatch_task`` sessions after
+        a process restart without relying on an in-memory queue.
+        """
+        wanted = kinds if kinds is not None else self.poll_kinds
+        if wanted is None:
+            wanted = list(self.handlers.keys())
+        try:
+            self.reclaim_stale()
+        except Exception:  # recovery must never stop the queue
+            pass
+        refs = self.store.queued_task_refs(kinds=wanted, limit=limit)
+        ran = 0
+        for ref in refs:
+            if self._stop.is_set():
+                break
+            self._run_one(ref["task_id"])
+            ran += 1
+        return ran
+
+    def reclaim_stale(self, *, lease_seconds: Optional[float] = None,
+                      limit: int = 20) -> int:
+        """Recover ``working`` tasks abandoned by a crashed/stuck worker.
+
+        A task whose ``updated_at`` (worker heartbeat via ``ctx.progress()``)
+        is older than the lease is requeued when attempts remain and its kind
+        is retryable; otherwise it is marked failed with ``stage='lease_expired'``
+        so a follow-up ``reply`` can restart it explicitly.
+        """
+        lease = self.lease_seconds if lease_seconds is None else max(1.0, float(lease_seconds))
+        try:
+            refs = self.store.stale_working_refs(
+                lease_seconds=lease, kinds=self.poll_kinds, limit=limit)
+        except Exception:
+            return 0
+        recovered = 0
+        for ref in refs:
+            if self._stop.is_set():
+                break
+            task_id = ref["task_id"]
+            token_id = ref["token_id"]
+            kind = str(ref.get("kind") or "")
+            attempts = int(ref.get("attempts") or 0)
+            retryable_kind = kind in self.retry_kinds or kind in self.lease_retry_kinds
+            may_retry = retryable_kind and attempts < self.max_attempts
+            error = ("worker lease expired after %.0fs (claimed_by=%s, attempts=%d/%d)"
+                     % (lease, ref.get("claimed_by") or "?", attempts, self.max_attempts))
+            message = ("Worker lease expired; requeued (%d/%d)" % (attempts + 1, self.max_attempts)
+                       if may_retry else "Failed: worker stopped responding")
+            try:
+                updated = self.store.reclaim_stale_task(
+                    token_id, task_id, expected_attempts=attempts, retry=may_retry,
+                    next_run_at=_now_iso(), message=message, error=error)
+            except Exception:
+                continue
+            if updated is None:
+                continue
+            recovered += 1
+            try:
+                self.store.add_event(
+                    task_id, "lease_expired",
+                    ("requeued " if may_retry else "failed ") + error)
+            except Exception:
+                pass
+            if may_retry:
+                self._schedule_retry(task_id, 0.0)
+        return recovered
 
     def _find_token_id(self, task_id: str) -> Optional[str]:
         with self.store._connect() as conn:
@@ -660,10 +1002,27 @@ class TaskWorker:
         except TaskCancelled:
             self.store.add_event(task_id, "cancelled", "stopped at checkpoint")
         except Exception as exc:  # noqa: BLE001 - store message for the client
-            self.store.update(token_id, task_id, status="failed",
-                              message="Failed", error=str(exc)[:500],
-                              finished_at=_now_iso())
-            self.store.add_event(task_id, "failed", str(exc)[:500])
+            attempts = int(task.get("attempts") or 1)
+            error = str(exc)[:500]
+            if self._is_retryable(str(task.get("kind") or ""), attempts, exc):
+                delay = self._retry_delay_seconds(attempts)
+                next_run_at = _iso(time.time() + delay)
+                self.store.update(
+                    token_id, task_id, status="queued", progress=0,
+                    stage="retry_wait",
+                    message="Retry %d/%d scheduled" % (attempts + 1, self.max_attempts),
+                    error=error, finished_at="", next_run_at=next_run_at,
+                )
+                self.store.add_event(
+                    task_id, "retry_scheduled",
+                    "next_attempt=%d/%d delay_seconds=%.1f error=%s" % (
+                        attempts + 1, self.max_attempts, delay, error))
+                self._schedule_retry(task_id, delay)
+            else:
+                self.store.update(token_id, task_id, status="failed",
+                                  message="Failed", error=error,
+                                  finished_at=_now_iso(), next_run_at="")
+                self.store.add_event(task_id, "failed", error)
         finally:
             for dep_task in self.store.release_dependents(task_id, include_released=True):
                 self.enqueue(token_id, dep_task["task_id"])
