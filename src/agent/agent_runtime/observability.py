@@ -143,6 +143,36 @@ def _normalise_mode(mode: Any) -> str:
     return _MODE_ALIASES.get(raw, raw or "fast")
 
 
+def classify_latency_path(payload: Any) -> str:
+    """Classify a completed chat payload into its actual execution path.
+
+    ``fast``        deterministic fast path / domain gate / verbatim quote echo
+                    (no LLM tool loop)
+    ``curated``     curated platform shortcut (pre-built dataset answer)
+    ``tool_agent``  full tool-calling AgentLoop (multi-round LLM + tools)
+    ``deep``        deep analysis / research report pipeline
+
+    The request ``mode`` field only distinguishes the lightweight ``fast`` chat
+    from the opt-in ``deep`` pipeline, so a heavy multi-round tool question on
+    the default chat entrypoint is reported as ``fast`` even though it costs
+    20+ seconds. Latency SLOs must follow the real execution path instead.
+    """
+    data = payload if isinstance(payload, dict) else {}
+    answer_mode = str(data.get("answer_mode") or "").strip().lower()
+    if answer_mode in ("fast_path", "domain_gate", "quoted_restatement"):
+        return "fast"
+    if answer_mode == "curated_platform":
+        return "curated"
+    analysis_mode = str(data.get("analysis_mode") or "").strip().lower()
+    if (str(data.get("mode") or "").strip().lower() in ("deep", "deep_analysis", "analysis")
+            or analysis_mode == "deep"
+            or isinstance(data.get("deep_analysis"), dict)):
+        return "deep"
+    if str(data.get("planner") or "") == "tool_calling_v1":
+        return "tool_agent"
+    return "fast"
+
+
 def _normalise_verification_status(status: Any) -> str:
     raw = str(status or "passed").strip().lower()
     if raw in ("passed", "pass", "ok", "success", "succeeded"):
@@ -166,8 +196,10 @@ class MetricsCollector:
         with self._lock:
             self._agent_total = 0
             self._agent_errors = 0
+            self._agent_timeouts = 0
             self._agent_by_mode: Dict[str, Dict[str, int]] = {}
             self._request_duration = _Histogram()
+            self._request_duration_by_mode: Dict[str, _Histogram] = {}
             self._queue_wait = _Histogram()
             self._llm_calls = 0
             self._llm_errors = 0
@@ -233,7 +265,7 @@ class MetricsCollector:
 
     def record_agent_request(self, mode: Any = "fast", duration_s: Any = None,
                              queue_wait_s: Any = None, error: bool = False,
-                             **fields: Any) -> None:
+                             timeout: bool = False, **fields: Any) -> None:
         mode_key = _normalise_mode(mode)
         if duration_s is None:
             duration_s = fields.get("duration", fields.get("latency_s",
@@ -246,20 +278,32 @@ class MetricsCollector:
                                   fields.get("wait_s", fields.get("queue_wait_seconds"))))
             if queue_wait_s is None and fields.get("queue_wait_ms") is not None:
                 queue_wait_s = _coerce_float(fields.get("queue_wait_ms"), 0.0) / 1000.0
+        timed_out = bool(timeout or fields.get("timeout") or fields.get("timed_out")
+                         or fields.get("is_timeout"))
         with self._lock:
             self._agent_total += 1
             if error:
                 self._agent_errors += 1
+            if timed_out:
+                self._agent_timeouts += 1
             bucket = self._agent_by_mode.get(mode_key)
             if bucket is None and len(self._agent_by_mode) < MAX_DIMENSION_KEYS:
-                bucket = {"total": 0, "errors": 0}
+                bucket = {"total": 0, "errors": 0, "timeouts": 0}
                 self._agent_by_mode[mode_key] = bucket
             if bucket is not None:
                 bucket["total"] += 1
                 if error:
                     bucket["errors"] += 1
+                if timed_out:
+                    bucket["timeouts"] = int(bucket.get("timeouts", 0)) + 1
             if duration_s is not None:
                 self._request_duration.add(duration_s)
+                mode_hist = self._request_duration_by_mode.get(mode_key)
+                if mode_hist is None and len(self._request_duration_by_mode) < MAX_DIMENSION_KEYS:
+                    mode_hist = _Histogram()
+                    self._request_duration_by_mode[mode_key] = mode_hist
+                if mode_hist is not None:
+                    mode_hist.add(duration_s)
             if queue_wait_s is not None:
                 self._queue_wait.add(queue_wait_s)
 
@@ -523,11 +567,15 @@ class MetricsCollector:
         with self._lock:
             agent_total = self._agent_total
             agent_errors = self._agent_errors
+            agent_timeouts = self._agent_timeouts
             by_mode = {
                 mode: {
                     "total": bucket["total"],
                     "errors": bucket["errors"],
                     "error_rate": _round(bucket["errors"] / bucket["total"])
+                    if bucket["total"] else 0.0,
+                    "timeouts": int(bucket.get("timeouts", 0)),
+                    "timeout_rate": _round(int(bucket.get("timeouts", 0)) / bucket["total"])
                     if bucket["total"] else 0.0,
                 }
                 for mode, bucket in sorted(self._agent_by_mode.items())
@@ -585,6 +633,10 @@ class MetricsCollector:
 
             queue_snap = self._queue_wait.snapshot()
             duration_snap = self._request_duration.snapshot()
+            duration_by_mode_snap = {
+                mode: hist.snapshot()
+                for mode, hist in sorted(self._request_duration_by_mode.items())
+            }
             rag_snap = self._rag_retrieval.snapshot()
             llm_duration_snap = self._llm_duration.snapshot()
             verification = {
@@ -633,7 +685,10 @@ class MetricsCollector:
                 "total": agent_total,
                 "errors": agent_errors,
                 "error_rate": _round(agent_errors / agent_total) if agent_total else 0.0,
+                "timeouts": agent_timeouts,
+                "timeout_rate": _round(agent_timeouts / agent_total) if agent_total else 0.0,
                 "by_mode": by_mode,
+                "duration_by_mode": duration_by_mode_snap,
             }
             tools = {
                 "calls": tool_calls,
@@ -650,6 +705,7 @@ class MetricsCollector:
                 "queue_wait_seconds": queue_snap,
                 "request_duration": duration_snap,
                 "request_duration_seconds": duration_snap,
+                "request_duration_by_mode": duration_by_mode_snap,
                 "latency": duration_snap,
                 "llm": llm,
                 "llm_calls": llm,
@@ -682,6 +738,7 @@ class MetricsCollector:
                 },
                 "unverified_rate": _round(unverified_rate),
                 "error_rate": agent_requests["error_rate"],
+                "timeout_rate": agent_requests["timeout_rate"],
                 "totals": {
                     "agent_requests": agent_total,
                     "agent_errors": agent_errors,
