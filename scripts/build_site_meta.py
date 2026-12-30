@@ -34,6 +34,12 @@ def esc_attr(s):
              .replace(">", "&gt;").replace('"', "&quot;"))
 
 
+def localized(p, key, lang):
+    if lang == "zh":
+        return p.get(key + "_zh") or p.get(key + "_en") or ""
+    return p.get(key + "_en") or p.get(key + "_zh") or ""
+
+
 def page_title(p):
     t = p["title_en"]
     if p["title_zh"] and p["title_zh"] != p["title_en"]:
@@ -41,25 +47,35 @@ def page_title(p):
     return t
 
 
-def jsonld_for(p, version):
+def jsonld_for(p, version, lang="en"):
+    zh = lang == "zh"
     base = SP.SITE_BASE
     lic = SP.GITHUB_URL + "/blob/main/LICENSE"
     org = {"@type": "Organization", "name": SP.SITE_NAME, "url": SP.GITHUB_URL}
+    site_name = SP.SITE_NAME_ZH if zh else SP.SITE_NAME
+    other_site_name = SP.SITE_NAME if zh else SP.SITE_NAME_ZH
+    other_lang = "en" if zh else "zh"
+    title = localized(p, "title", lang)
+    other_title = localized(p, "title", other_lang)
+    if other_title == title:
+        other_title = ""
+    desc = localized(p, "desc", lang)
+    in_language = "zh-CN" if zh else ["en", "zh-CN"]
     if p["kind"] == "hub":
         datasets = []
         for q in SP.PAGES:
             if q["kind"] == "dataset" and q["url"]:
                 datasets.append({
-                    "@type": "Dataset", "name": q["title_en"],
-                    "url": base + q["url"], "description": q["desc_en"],
+                    "@type": "Dataset", "name": localized(q, "title", lang),
+                    "url": base + q["url"], "description": localized(q, "desc", lang),
                 })
         graph = [
-            {"@type": "WebSite", "name": SP.SITE_NAME, "alternateName": SP.SITE_NAME_ZH,
-             "url": base + "/", "inLanguage": ["en", "zh-CN"],
-             "description": p["desc_en"],
+            {"@type": "WebSite", "name": site_name, "alternateName": other_site_name,
+             "url": base + "/", "inLanguage": in_language,
+             "description": desc,
              "publisher": org},
-            {"@type": "DataCatalog", "name": SP.SITE_NAME, "url": base + "/",
-             "description": p["desc_en"],
+            {"@type": "DataCatalog", "name": site_name, "url": base + "/",
+             "description": desc,
              "identifier": "pvdb-" + version if version else None,
              "isAccessibleForFree": True, "license": lic,
              "provider": org, "dataset": datasets},
@@ -67,43 +83,81 @@ def jsonld_for(p, version):
         graph[1] = {k: v for k, v in graph[1].items() if v is not None}
         return {"@context": "https://schema.org", "@graph": graph}
     if p["kind"] == "dataset":
-        d = {"@type": "Dataset", "name": p["title_en"], "url": base + p["url"],
-             "description": p["desc_en"], "isAccessibleForFree": True,
+        d = {"@type": "Dataset", "name": title, "url": base + p["url"],
+             "description": desc, "isAccessibleForFree": True,
              "license": lic, "creator": org,
-             "inLanguage": ["en", "zh-CN"]}
+             "inLanguage": in_language}
         if version:
             d["identifier"] = "pvdb-" + version
             d["dateModified"] = version
         return {"@context": "https://schema.org", "@graph": [d]}
+    if p["kind"] in ("page", "help") and p.get("url"):
+        page = {"@type": "WebPage", "name": title, "url": base + p["url"],
+                "description": desc, "inLanguage": in_language,
+                "isPartOf": {"@type": "WebSite", "name": site_name, "url": base + "/"},
+                "publisher": org}
+        if other_title:
+            page["alternateName"] = other_title
+        return {"@context": "https://schema.org", "@graph": [page]}
     return None
 
 
 def build_block(p, version):
     """构造注入块内容（不含 marker 本身）。多行，无缩进对齐 head 风格。"""
     lines = [BEGIN]
+    title_en = p.get("title_en") or p.get("title_zh") or ""
+    title_zh = p.get("title_zh") or title_en
+    desc_en = p.get("desc_en") or p.get("desc_zh") or ""
+    desc_zh = p.get("desc_zh") or desc_en
     if p.get("noindex") or p["kind"] == "stub":
         lines.append('<meta name="robots" content="noindex, follow">')
     if p["url"]:
         lines.append('<link rel="canonical" href="%s">' % esc_attr(SP.canonical_url(p["url"])))
-    if p["desc_en"]:
-        lines.append('<meta name="description" content="%s">' % esc_attr(p["desc_en"]))
-    if p["url"] and p["desc_en"]:
+    if desc_en:
+        lines.append(
+            '<meta name="description" content="%s" data-pvdp-en="%s" data-pvdp-zh="%s">'
+            % (esc_attr(desc_en), esc_attr(desc_en), esc_attr(desc_zh))
+        )
+    if p["url"] and desc_en:
         url = SP.canonical_url(p["url"])
-        title = esc_attr(p["title_en"])
+        og_image = SP.SITE_BASE + "/assets/og/pvdp-default.png"
+        sep = "&" if "?" in url else "?"
         lines += [
-            '<meta property="og:site_name" content="%s">' % esc_attr(SP.SITE_NAME),
+            '<meta property="og:site_name" content="%s" data-pvdp-en="%s" data-pvdp-zh="%s">'
+            % (esc_attr(SP.SITE_NAME), esc_attr(SP.SITE_NAME), esc_attr(SP.SITE_NAME_ZH)),
             '<meta property="og:type" content="website">',
-            '<meta property="og:title" content="%s">' % title,
-            '<meta property="og:description" content="%s">' % esc_attr(p["desc_en"]),
+            '<meta property="og:title" content="%s" data-pvdp-en="%s" data-pvdp-zh="%s">'
+            % (esc_attr(title_en), esc_attr(title_en), esc_attr(title_zh)),
+            '<meta property="og:description" content="%s" data-pvdp-en="%s" data-pvdp-zh="%s">'
+            % (esc_attr(desc_en), esc_attr(desc_en), esc_attr(desc_zh)),
             '<meta property="og:url" content="%s">' % esc_attr(url),
-            '<meta name="twitter:card" content="summary">',
-            '<meta name="twitter:title" content="%s">' % title,
-            '<meta name="twitter:description" content="%s">' % esc_attr(p["desc_en"]),
+            '<meta property="og:locale" content="en_US" data-pvdp-en="en_US" data-pvdp-zh="zh_CN">',
+            '<meta property="og:locale:alternate" content="zh_CN" data-pvdp-en="zh_CN" data-pvdp-zh="en_US">',
+            '<meta property="og:image" content="%s">' % esc_attr(og_image),
+            '<meta property="og:image:width" content="1200">',
+            '<meta property="og:image:height" content="630">',
+            '<meta property="og:image:alt" content="%s">' % esc_attr(SP.SITE_NAME),
+            '<meta name="twitter:card" content="summary_large_image">',
+            '<meta name="twitter:title" content="%s" data-pvdp-en="%s" data-pvdp-zh="%s">'
+            % (esc_attr(title_en), esc_attr(title_en), esc_attr(title_zh)),
+            '<meta name="twitter:description" content="%s" data-pvdp-en="%s" data-pvdp-zh="%s">'
+            % (esc_attr(desc_en), esc_attr(desc_en), esc_attr(desc_zh)),
+            '<meta name="twitter:image" content="%s">' % esc_attr(og_image),
+            '<meta name="twitter:image:alt" content="%s">' % esc_attr(SP.SITE_NAME),
+            '<link rel="alternate" hreflang="en" href="%s">' % esc_attr(url + sep + "lang=en"),
+            '<link rel="alternate" hreflang="zh-CN" href="%s">' % esc_attr(url + sep + "lang=zh"),
+            '<link rel="alternate" hreflang="x-default" href="%s">' % esc_attr(url),
         ]
     lines.append('<meta name="theme-color" content="%s">' % SP.THEME_COLOR)
     ld = jsonld_for(p, version)
     if ld:
-        lines.append('<script type="application/ld+json">')
+        ld_zh = jsonld_for(p, version, "zh") or ld
+        ld_en_compact = json.dumps(ld, ensure_ascii=False, separators=(",", ":"))
+        ld_zh_compact = json.dumps(ld_zh, ensure_ascii=False, separators=(",", ":"))
+        lines.append(
+            '<script type="application/ld+json" data-pvdp-en="%s" data-pvdp-zh="%s">'
+            % (esc_attr(ld_en_compact), esc_attr(ld_zh_compact))
+        )
         lines.append(json.dumps(ld, ensure_ascii=False, indent=1))
         lines.append("</script>")
     lines.append(END)
@@ -144,10 +198,13 @@ def process_page(p, version, check_only):
             r'<link\b[^>]*\brel=["\']canonical["\'][^>]*>', "", head_clean, flags=re.I)
     if p["url"] and p["desc_en"]:
         head_clean = re.sub(
-            r'<meta\b[^>]*\bproperty=["\']og:(?:site_name|type|title|description|url)["\'][^>]*>',
+            r'<meta\b[^>]*\bproperty=["\']og:(?:site_name|type|title|description|url|locale|locale:alternate|image|image:width|image:height|image:alt)["\'][^>]*>',
             "", head_clean, flags=re.I)
         head_clean = re.sub(
-            r'<meta\b[^>]*\bname=["\']twitter:(?:card|title|description)["\'][^>]*>',
+            r'<meta\b[^>]*\bname=["\']twitter:(?:card|title|description|image|image:alt)["\'][^>]*>',
+            "", head_clean, flags=re.I)
+        head_clean = re.sub(
+            r'<link\b[^>]*\brel=["\']alternate["\'][^>]*\bhreflang=["\'][^"\']+["\'][^>]*>',
             "", head_clean, flags=re.I)
     out = head_clean + "\n" + new_block + "\n" + src[head_end:]
 
