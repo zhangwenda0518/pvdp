@@ -1,0 +1,25 @@
+# Documentation / help contract owners (P0). Replace with a team handle if the
+# repository moves to an organisation; GitHub usernames need write access.
+/src/web/site/help/                          @zhangwenda0518
+/scripts/build_analysis_docs.py              @zhangwenda0518
+/scripts/build_site_meta.py                  @zhangwenda0518
+/scripts/site_pages.py                       @zhangwenda0518
+/scripts/build_static_manifest.py            @zhangwenda0518
+/scripts/check_help_docs.py                  @zhangwenda0518
+/scripts/help_docs_snapshot.py               @zhangwenda0518
+/scripts/verify_help_online.py               @zhangwenda0518
+/scripts/deploy_help.sh                      @zhangwenda0518
+/data/site/analysis_tools.json               @zhangwenda0518
+/data/site/NUMBERS.md                        @zhangwenda0518
+/data/contracts/help_pages_snapshot.json     @zhangwenda0518
+/src/agent/agent_runtime/                    @zhangwenda0518
+/tests/test_help_implementation.py           @zhangwenda0518
+/tests/test_help_docs_facts.py               @zhangwenda0518
+/tests/test_help_docs_snapshot.py            @zhangwenda0518
+/tests/test_analysis_tools_schema.py         @zhangwenda0518
+/tests/test_pvdp_public_help.py              @zhangwenda0518
+/tests/test_static_manifest.py               @zhangwenda0518
+/docs/HELP_DOCS_CONTRACT.md                  @zhangwenda0518
+/docs/operations/                            @zhangwenda0518
+/.github/workflows/help-docs-contract.yml    @zhangwenda0518
+/.github/workflows/docs-drift-nightly.yml    @zhangwenda0518
