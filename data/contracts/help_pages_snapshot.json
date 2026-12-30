@@ -310,7 +310,7 @@
    "links_count": 123,
    "links_sha256": "c3d1a615ab3a3aaf72f8b749ff3163b3189d50b68ca4668fc3ba6828b9c54cba",
    "text_chars": 56759,
-   "text_sha256": "d40e0f1898b5a537786448379808a78cdb7169925cb2cffe47332de7c5eed358",
+   "text_sha256": "1fbc57f24a428a8cfbd179956dc4ba1e90e739d5dcaa2f09b8d4e9e77f03896d",
    "title": "Help & Documentation — PVDP"
   },
   "knowledge.html": {
@@ -664,7 +664,7 @@
    "links_count": 1,
    "links_sha256": "a65aefcb7f6405f41a8a5c5bf0dc1718674689670c43bee831e65c9e0ef17124",
    "text_chars": 3571,
-   "text_sha256": "b034cb033c9acd34e2cd9288495f92778174e3fdb2df9e17320a125bf95644e7",
+   "text_sha256": "c4fe164cd2b3e85ff8af702b9300788a27dc22fef841e86df1500ebb1d680629",
    "title": "Virus–Vector–Host Relations — Help"
   },
   "releases.html": {
@@ -676,13 +676,13 @@
     "Download fields"
    ],
    "i18n_count": 43,
-   "i18n_sha256": "bb633c67601f3a06f26641d41a35c435c0fb4505929231d06d76db7e4344b064",
+   "i18n_sha256": "f4c344ac6460516a4a4e2b84654f97704dbc6fa4ed0d85e42fb61f93a631f6e6",
    "ids_count": 5,
    "ids_sha256": "bd63247ac7ff6ff59ed1bf21696b8ee9b3b6faf47b94b79bbb6b30ead46cb622",
    "links_count": 11,
    "links_sha256": "e933185433c95af9b648d727b17629de81bb1f823ac6766ded780d7f3d67d67a",
-   "text_chars": 2755,
-   "text_sha256": "4c4f004222189b92fcc1061236df5a08ec4d970a541a8288f78d4a06f5768146",
+   "text_chars": 2813,
+   "text_sha256": "0d340e1a3fa73965c294d606c48954470bb54bb41e16b66840485f07c2f685c3",
    "title": "Updates and counting rules · PVDP"
   },
   "resources.html": {
@@ -903,6 +903,6 @@
    "title": "Virus Structure — Methods & Scope"
   }
  },
- "recorded_at": "2026-12-30T22:03:52+08:00",
+ "recorded_at": "2026-12-30T22:52:21+08:00",
  "schema": "pvdb-help-pages-snapshot/1"
 }
