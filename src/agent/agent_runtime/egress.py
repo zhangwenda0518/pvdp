@@ -31,6 +31,8 @@ LOCAL_ALTERNATIVES: List[Dict[str, str]] = [
      "url": "/tools/phylo/"},
     {"key": "consensus", "label": "Virus Consensus (browser WASM)",
      "label_zh": "病毒共识序列（浏览器 WASM）", "url": "/tools/wasm-consensus/"},
+    {"key": "virus_assembly", "label": "Virus-Assembly (browser WASM)",
+     "label_zh": "病毒组装（浏览器 WASM）", "url": "/tools/virus-assembly/"},
     {"key": "walrus", "label": "WALRUS (browser WASM)", "label_zh": "WALRUS（浏览器 WASM）",
      "url": "/tools/walrus/"},
     {"key": "docking", "label": "Docking (browser WASM)", "label_zh": "分子对接（浏览器 WASM）",
