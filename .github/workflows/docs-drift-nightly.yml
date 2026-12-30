@@ -22,23 +22,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Materialise site data mount
+        run: ln -s ../../../data/site src/web/site/data
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install dependencies
         run: |
           python -m pip install -r requirements.txt 'pytest>=8,<9' beautifulsoup4 requests
-      - name: Regenerate derived help artefacts and fail on drift
+      - name: Verify derived help artefacts are current
         run: |
-          python scripts/build_analysis_docs.py
-          python scripts/build_site_meta.py
-          python scripts/build_static_manifest.py
-          if ! git diff --quiet; then
-            echo "::error::generated help artefacts are out of date with their sources"
-            git diff --stat
-            git diff --name-only
-            exit 1
-          fi
+          python scripts/build_analysis_docs.py --check
+          python scripts/build_site_meta.py --check
+          python scripts/build_static_manifest.py --check
       - name: Run help documentation gate
         run: python scripts/check_help_docs.py
 
