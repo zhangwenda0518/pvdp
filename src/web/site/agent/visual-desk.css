@@ -1,0 +1,44 @@
+.vd-dock {
+  box-sizing:border-box; position:fixed; inset:var(--ag-nav-h, 0px) 0 0 auto; z-index:55;
+  width:100%; background:var(--ag-panel); color:var(--ag-ink);
+  border-left:1px solid var(--ag-line); display:flex; flex-direction:column;
+  box-shadow:var(--ag-shadow); font-size:14px;
+}
+.vd-dock[hidden], .vd-dock [hidden] { display:none !important }
+.vd-head, .vd-bar, .vd-tabs { display:flex; align-items:center; gap:8px; padding:10px 14px; flex-wrap:wrap }
+.vd-head { border-bottom:1px solid var(--ag-line); font-size:16px }
+.vd-head strong { margin-right:auto }
+.vd-tabs { background:var(--ag-panel-2); padding-block:8px; gap:5px }
+.vd-tabs .ag-btn[aria-pressed=true] { background:var(--ag-accent); color:white; border-color:transparent }
+.vd-dock :is(input,select) { font:inherit; color:inherit; background:var(--ag-panel); min-width:0;
+  border:1px solid var(--ag-line-strong); border-radius:7px; padding:7px; max-width:100% }
+.vd-dock select, .vd-dock input[type=search] { flex:1 1 140px }
+.vd-body { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; overscroll-behavior:contain }
+.vd-body iframe { border:0; width:100%; flex:1 0 350px; background:white }
+.vd-note { padding:8px 14px; color:var(--ag-muted); line-height:1.5; font-size:13px; overflow-wrap:anywhere }
+.vd-note[role=alert] { color:var(--ag-danger) }
+.vd-plot { height:clamp(260px,43vh,540px); position:relative; flex:none; background:white }
+.vd-table { padding:12px; min-width:0; overflow-x:auto; flex:none }
+.vd-table .ag-work-view { max-width:100% }
+.vd-dock a { color:var(--ag-accent); text-decoration:underline }
+.vd-actions { display:flex; flex-wrap:wrap; gap:6px; margin-block:8px }
+.vd-dock .ag-btn { white-space:normal; height:auto; min-height:32px }
+@media(min-width:1120px) {
+  body.vd-split .vd-dock { width:49vw }
+  body.vd-split .ag-app-shell { margin-right:49vw; grid-template-columns:minmax(0,1fr) }
+  body.vd-split .ag-content { grid-column:1; min-width:0 }
+  body.vd-split :is(.ag-sidebar,.ag-sidebar-resize,.ag-runtime,.ag-top-actions .ag-btn-label) { display:none }
+  body.vd-split .ag-top-actions .ag-btn { width:32px; padding:0 }
+  body.vd-split .ag-composer-bar,
+  body.vd-split .ag-composer-bar .ag-composer-controls { flex-wrap:wrap }
+  body.vd-split .ag-composer-bar .ag-controls-spacer { display:none }
+  body.vd-split .ag-composer-bar .ag-model-wrap { margin-left:auto }
+  body.vd-split .ag-composer-btns { margin-left:auto }
+}
+@media(max-width:1119px) {
+  .vd-dock .vd-expand { display:none }
+}
+@media(max-width:540px) {
+  .vd-tabs,.vd-bar,.vd-head { padding:7px; gap:5px }
+  .vd-tabs .ag-btn { padding:5px 8px }
+}
