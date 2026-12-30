@@ -293,6 +293,7 @@ DATASETS = [
 
     # ============ reference 参考序列库 ============
     dict(id='reference.sequences', path='data/site/Plant_Virus_Full.Info.tsv', format='tsv',
+         data_scope='full',
          description='All plant-virus GenBank sequence records with taxonomy, host and metadata (main table; 213,112 in the 2026-11-12 frozen snapshot).',
          pk='Accession', filter=['Family', 'Species_NCBI', 'Species_ICTV', 'Host', 'Molecule_type',
                                  'Sequence_Type', 'Segment', 'Nuc_Completeness', 'NCBI_Status', 'Segment_std',
@@ -300,15 +301,18 @@ DATASETS = [
          search=['Accession', 'Species_NCBI', 'Species_ICTV', 'Family', 'GenBank_Title', 'Host'],
          numeric=['Length', 'Taxid']),
     dict(id='reference.refseqs', path='data/site/Plant_Virus_Ref.Info.tsv', format='tsv',
+         data_scope='ref',
          description='8,787 curated reference-sequence records cross-referenced with ICTV VMR MSL41.',
          pk='Accession', filter=['Species_NCBI', 'Species_ICTV', 'Category', 'Sequence_Type',
                                  'VMR_Species', 'VMR_Family', 'VMR_Genus', 'Segment_std', 'Nuc_Completeness'],
          search=['Accession', 'Species_NCBI', 'Virus name(s)'], numeric=['Length', 'Taxid']),
     dict(id='reference.clusters', path='data/site/final.cluster.ref_info.tsv', format='tsv',
+         data_scope='ref',
          description='8,465 species-level clustering representative sequences (vsearch 99%).',
          pk='Accession', filter=['Species_NCBI', 'VMR_Family', 'VMR_Genus'],
          search=['Accession', 'Species_NCBI'], numeric=['Length']),
     dict(id='reference.complete', path='data/site/Plant_Virus.complete_ref_info.tsv', format='tsv',
+         data_scope='ref',
          description='5,773 complete reference genomes.',
          pk='Accession', filter=['Species_NCBI', 'VMR_Family', 'VMR_Genus'],
          search=['Accession', 'Species_NCBI'], numeric=['Length']),
@@ -553,6 +557,29 @@ DATASETS = [
          search=['title', 'abstract', 'overview', 'methods', 'results', 'discussion',
                  'virus_name', 'host_plant', 'vector', 'first_author'], numeric=['year'],
          default_exclude=['abstract', 'overview', 'methods', 'results', 'discussion', 'authors', 'categories']),
+    dict(id='literature.cnki', path='data/site/cnki_literature/cnki_records.json', format='json_list',
+         record_path=['records'],
+         description='5,651 deduplicated CNKI Chinese-language literature records (1955-2026): title, '
+                     'authors, journal, year, keywords, doi, url, abstract (fields=abstract). This is the '
+                     'Chinese literature layer; read literature.cnki-species for mention-count semantics.',
+         filter=['year', 'journal', 'source'],
+         search=['title', 'authors', 'journal', 'keywords', 'doi', 'abstract'], numeric=['year'],
+         default_exclude=['abstract']),
+    dict(id='literature.cnki-species', path='data/site/cnki_literature/cnki_species_map.tsv', format='tsv',
+         description='Per-species CNKI mention counts (475 species slugs): slug, n_records, top_title, '
+                     'top_year, top_doi. n_records is a MENTION count: a review naming several viruses is '
+                     'counted for each species, so it is not a count of dedicated studies and needs manual '
+                     'review when strict counts are required.',
+         pk='slug', filter=['slug'], search=['slug', 'top_title', 'top_doi'],
+         numeric=['n_records', 'top_year']),
+    dict(id='litmin.entity-totals', path='data/site/litmin_entity_index.json', format='json_dict',
+         record_path=['totals'],
+         description='litmin_entity_index.json claim totals as rows (_key = metric: published, extracted, '
+                     'supported, candidate; value = count). Raw document: /api/v1/litmin/entity-index.'),
+    dict(id='litmin.entity-layers', path='data/site/litmin_entity_index.json', format='json_dict',
+         record_path=['layers'],
+         description='Per-layer litmin entity-index stats (_key = vector/host/impact/resistance) with '
+                     'published/extracted/supported/candidate counts and manual-audit audit_precision.'),
 
     # ============ onekp 宿主关联 ============
     dict(id='onekp.associations', path=None, format='custom', records=_onekp_associations,
@@ -803,6 +830,12 @@ PASSTHROUGH = {
         'stats': ('src/knowledge/literature_tracker/web/data/stats.json', 'Curated vs master corpus totals and by-year counts.'),
         'trends': ('src/knowledge/literature_tracker/web/data/trend_milestones.json', 'Research-trend milestones extracted by AI.'),
     },
+    'litmin': {
+        'entity-index': ('data/site/litmin_entity_index.json',
+                         'Per-virus literature-mining evidence counts. Contains totals '
+                         '(published, extracted, supported, candidate), per-layer stats '
+                         'and provenance for vector/host/impact/resistance claims.'),
+    },
     'structures': {
         'uniprot-stats': ('src/tools/uniprot_structures/webapp/data/stats.json', 'UniProt atlas build stats.'),
         'fullatom-map': ('src/tools/rvpsd_structures/webapp/data/fullatom_map.json', 'Protein to full-atom model directory map (25,743 entries).'),
@@ -836,6 +869,15 @@ SERVICES = [
 CUSTOM_ROUTES = [
     ('/api/v1', 'GET', 'Endpoint catalog: every module, dataset, count and column list.'),
     ('/api/v1/health', 'GET', 'Liveness probe.'),
+    ('/api/v1/catalog', 'GET', 'Versioned Data Catalog: datasets, field types/units/definitions, module filter and summary.'),
+    ('/api/v1/catalog/version', 'GET', 'Data Catalog/metric semantics version, fingerprint and metrics snapshot identity.'),
+    ('/api/v1/catalog/datasets/{dataset_id}', 'GET', 'One Data Catalog dataset with typed fields, units and semantic definitions.'),
+    ('/api/v1/catalog/fields', 'GET', 'Search field semantics across datasets. Params: q, dataset, limit.'),
+    ('/api/v1/catalog/fields/{field_name}', 'GET', 'One field definition with dataset occurrences and filter/search flags.'),
+    ('/api/v1/catalog/metrics', 'GET', 'Metric registry + platform metrics with units, scope and definitions. Params: q, section, status, limit.'),
+    ('/api/v1/catalog/metrics/{metric_id}', 'GET', 'One metric with semantic definition, formula, caveat and snapshot value.'),
+    ('/api/v1/catalog/metric-registry', 'GET', 'Canonical metric semantics (record/distinct/coverage/host/distribution/network/structure).'),
+    ('/api/v1/catalog/filters', 'GET', 'Cross-route filter semantics and allowlisted mapping rules; optional ?target=<route>.'),
     ('/api/v1/isolates', 'GET', 'PVDB-I isolate entity list (alias of /api/v1/isolate/entities). '
                                 'Params: status=active|review, species_ictv, family, multi_host, q, '
                                 'sort (default n_accessions), order (default desc), page, page_size.'),
@@ -925,6 +967,7 @@ MODULE_LABELS = {
     'vectors': 'Vector-virus-host database',
     'pamir': 'Plant miRNA & viral targets (PAmiRDB)',
     'literature': 'Literature tracker',
+    'litmin': 'Literature-mining evidence layers (vector/host/impact/resistance)',
     'phylo': 'Phylogenetics',
     'structures': 'Protein structures (RVPSD/VAD/UniProt)',
     'proteomes': 'Genome/proteome clusters',
