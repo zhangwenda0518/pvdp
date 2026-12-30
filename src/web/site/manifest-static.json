@@ -1,7 +1,7 @@
 {
   "schema": "pvdb-static-manifest/1",
-  "version": "202612260052",
-  "buildTime": "2026-12-26T13:30:07Z",
+  "version": "202612300112",
+  "buildTime": "2026-12-30T14:40:05Z",
   "roots": [
     "/lib",
     "/analyze",
@@ -19,28 +19,28 @@
     "/data/browser_tools.json",
     "/data/browser_tool_runners.json"
   ],
-  "file_count": 398,
-  "total_bytes": 32061991,
+  "file_count": 429,
+  "total_bytes": 33181448,
   "files": [
     {
       "path": "/404.html",
       "size": 3482,
-      "sha256": "ad030c4845a5ba1521b252723ec65aecf3fdb878a78235eeaaf0349d0cc30d6e"
+      "sha256": "063d9f16919f66333b68f1bf01fc09f1a4bb61d475c417b26e24afd9cf0dbcca"
     },
     {
       "path": "/about.html",
-      "size": 6894,
-      "sha256": "16ceaba0ba3f6a388b8a0f027139daf81c1a0a919e83c3938407ccc9a38e930b"
+      "size": 9929,
+      "sha256": "60135d504b5dc3ea56a3799125773db043a1b81f065c0a99bcf21a16cbb3dda3"
     },
     {
       "path": "/agent/agent.css",
-      "size": 104155,
-      "sha256": "86277fb3ab0ddc31bf6f51b7c21824cafe2edbcd5beac286a2e07ae056ef025b"
+      "size": 136044,
+      "sha256": "5fb2657a3bfc33881a8eed2735fc61e82e0f1a4d71ade2f5f81abe6448001727"
     },
     {
       "path": "/agent/agent.js",
-      "size": 502530,
-      "sha256": "1a2311660452d907d76ffe9e16094dd735e4eb3581bbe3510655c3b6b393bf74"
+      "size": 742230,
+      "sha256": "d0db01abff254928677f014283f3e068ac9c9b900dee8b3b804cbcf1b2d2b8ca"
     },
     {
       "path": "/agent/field-notes.json",
@@ -49,48 +49,58 @@
     },
     {
       "path": "/agent/index.html",
-      "size": 37623,
-      "sha256": "745cd3a6a972d863deebc4abfad5d1549feebc02d731e815d43d109c8f0c0f80"
+      "size": 52146,
+      "sha256": "5ce1e0d5cbac117e5b2f7dfc34d99b46fe9c2ae052bb051e6e1dc2f41443ae93"
+    },
+    {
+      "path": "/agent/visual-desk.css",
+      "size": 2642,
+      "sha256": "3e309d10ce9f9f2225ff4bc1b00a8b89103e9e3997c7c04e7e2b82c6905f8ef3"
+    },
+    {
+      "path": "/agent/visual-desk.js",
+      "size": 34087,
+      "sha256": "29f045a9705493115ce30bda6746a0f53941feaad839772b415f3675be39a9fb"
     },
     {
       "path": "/analyze/analyze.css",
-      "size": 20319,
-      "sha256": "8775257affacdb704180d0f3c86e7f288e25c43128753ae96d084473d50689f4"
+      "size": 47036,
+      "sha256": "68de3ed289083785583d243f4ee6de4da497a1c8e02dbc5609676446d65071c3"
     },
     {
       "path": "/analyze/app.js",
-      "size": 92961,
-      "sha256": "da51eb912462ca40bcfc8e46c6ea3518ac9b16090be65c4ce82d34ffaa9af154"
+      "size": 163306,
+      "sha256": "a5648a07efacef93efc98cb78884abe0273a7f1a75a6cd6a5a248d110b5a3846"
     },
     {
       "path": "/analyze/index.html",
-      "size": 30726,
-      "sha256": "a64609cc98810c16d9580ad0e101cf01240049ab97eee70dffb4acf4bf6fe6d0"
+      "size": 42435,
+      "sha256": "e4b19d0bed7f1bfb7582f26a3eac343b9d6f7b34ded508ab124517420c1b1700"
     },
     {
       "path": "/api-demo.html",
-      "size": 11048,
-      "sha256": "b95602e6fec809871c50ec5960caaaf2ccd457a7cbbcf54f1342ebc0d73c0da8"
+      "size": 11058,
+      "sha256": "b889fb5879128347221dfe8dcc35d2ff305be62a8961977e6c0c1b7658bd931e"
     },
     {
       "path": "/citation.html",
-      "size": 32915,
-      "sha256": "bcfca502e57a35f4683dc190552ded6ce8abc320b69485a2c0ebf92ea9132cf0"
+      "size": 36042,
+      "sha256": "10b50c5d6b37461f45c79adebc9e04b5f777c4757da7312b9b9227ef77ba99f8"
     },
     {
       "path": "/data/analysis_tools.json",
-      "size": 98566,
-      "sha256": "e19c41a3248d6227673282e0903ed4ff083320dd0dd0f7c42e86c07ad960b3b9"
+      "size": 126967,
+      "sha256": "b21b18291a461d154a5cc4e1525900f799c3eb11abed5fd78e5e7cf07c40e0f5"
     },
     {
       "path": "/data/browser_tool_runners.json",
-      "size": 2531,
-      "sha256": "4bba232b18757241d898fcc10fe8d2a9cf19ead6b42cd1b22451975ee440fdba"
+      "size": 5701,
+      "sha256": "8a1264694f7f47cf56811b03aff70a2c969c189d5c6e89b775cfe91222eb6824"
     },
     {
       "path": "/data/browser_tools.json",
-      "size": 5918,
-      "sha256": "554ce71f44d89ae5770ce19712a1d6565c4a5aeb5d89a0c5bf6c35c894d99daf"
+      "size": 11377,
+      "sha256": "119b53e28c952d54853af90cc8518d6f26ba602adfe9ff2f800f9bdaf9737749"
     },
     {
       "path": "/distribution/atlas-data.js",
@@ -109,8 +119,8 @@
     },
     {
       "path": "/distribution/index.html",
-      "size": 1174,
-      "sha256": "05aec5d63f91587dc71130a01279dd84089865ab8e09c1afb46516abd8ac1327"
+      "size": 1464,
+      "sha256": "3090028ae6d208ad4d87d1a789da335f0fa6c44cea3414508bc2ee2f58be3940"
     },
     {
       "path": "/distribution/legacy.html",
@@ -129,13 +139,13 @@
     },
     {
       "path": "/download.html",
-      "size": 121612,
-      "sha256": "a4ab4ab84442b87b098f5cac742d38899634cf9a0a0bd27241fb727ba76f5c8b"
+      "size": 124781,
+      "sha256": "7ff39f98bb024410d33e715eb4ce995da1c3b5de3e1a81aba1fb1006c08010a1"
     },
     {
       "path": "/examples/index.html",
-      "size": 55641,
-      "sha256": "0ce5309031e4579550c5b842c92de60d039c65c11a6acbca0673c062d5827991"
+      "size": 58231,
+      "sha256": "702c9c0bc227f474579c7edf5529b47b7894fd70d4b0f2ee01f9255e75c0049a"
     },
     {
       "path": "/examples/input/tmv_NC_001367.1.fasta",
@@ -204,8 +214,8 @@
     },
     {
       "path": "/explore/control/index.html",
-      "size": 10549,
-      "sha256": "87f4a2aa4f37de2ac4da2ea74e0564486e9dc56a748ad6d8fd15673b5004f687"
+      "size": 13177,
+      "sha256": "30c2f0366ea687b8138837243d7cac7ea3d2002c7a5e716c532902a3913736e1"
     },
     {
       "path": "/explore/countries/geo.json",
@@ -224,8 +234,8 @@
     },
     {
       "path": "/explore/countries/index.html",
-      "size": 14485,
-      "sha256": "c65ebeaeb2e3ea6fa35622f1e2dbf8328ccca23b2c83c6d26237195bfe9b4c9f"
+      "size": 17521,
+      "sha256": "0bd5d3436284d7cf30d51011ef9a3f641687288e62f07e963f11b57cd097f1e6"
     },
     {
       "path": "/explore/countries/world_countries.geojson",
@@ -249,13 +259,13 @@
     },
     {
       "path": "/explore/genome/index.html",
-      "size": 10593,
-      "sha256": "4fc81f795a152ef5373f23e5da9dc83a375de2584b31bdfdf7c1408ef7e9b5f2"
+      "size": 13455,
+      "sha256": "106e338dbe3fdf8ff5ea973a9b1178978558480c8349baa2127a46897f37afe6"
     },
     {
       "path": "/explore/hosts/index.html",
-      "size": 10627,
-      "sha256": "342aaf405d7f3fc1a8f29a502a9d9d4bb92612ae5cdbddf58409fc996bf06b4d"
+      "size": 13575,
+      "sha256": "c56edd96b868b340e8647af1187f7b1c9fe16f03049681be8a9934fb9a35cf50"
     },
     {
       "path": "/explore/hub.js",
@@ -264,13 +274,13 @@
     },
     {
       "path": "/explore/index.html",
-      "size": 7222,
-      "sha256": "8c1407b0ea3ccb577a6da40e46147e6da443502d6a1ded5a00ad645f9c6417ea"
+      "size": 10478,
+      "sha256": "fe519cf0f610811b898cbbeaaafb4598bc51465c6e78c2739b5416798059e38a"
     },
     {
       "path": "/explore/quarantine/index.html",
-      "size": 10873,
-      "sha256": "78e6f74512fbf8235cc00dd27b514f90c9dd793c7716d3ad7741c03753942845"
+      "size": 14099,
+      "sha256": "cb5d5ffc50661938bf4f7cd37f21db5e8f8f1e3eb0b0ff246c352a3b1ee6138b"
     },
     {
       "path": "/explore/research.js",
@@ -279,8 +289,8 @@
     },
     {
       "path": "/explore/structure/index.html",
-      "size": 10801,
-      "sha256": "a2dfc91dcf6450ff385ba618b549cfcacee69e5806f0060d2160a1464df882cd"
+      "size": 13929,
+      "sha256": "86ec65660fbcd5af918da8489f130fc6796e845954c2a40732b1540fc0ce915d"
     },
     {
       "path": "/explore/style.css",
@@ -289,28 +299,28 @@
     },
     {
       "path": "/explore/symptoms/index.html",
-      "size": 10803,
-      "sha256": "418bf5efb43f23583cf32ce75f03434dfc48b7cc81b97edf60d4b018e9b28ed0"
+      "size": 13977,
+      "sha256": "a692938160b408bc57289bcc577cc96c543d2a9636d3372e3ce8a234b2130e92"
     },
     {
       "path": "/explore/taxonomy/index.html",
-      "size": 10699,
-      "sha256": "40e7f73ae833dc692e4ef081d74b4f0d597700ee531297db44d258101286878c"
+      "size": 13681,
+      "sha256": "c35c5dcdf33018796bbbd54f5051c321a9903e0b52b81160220f35a682dcb7b7"
     },
     {
       "path": "/explore/time/index.html",
-      "size": 10644,
-      "sha256": "8b5895a577cca6715905ad1f6ff028eedaedf815b9aa558d0d1e2af4e3e6fb21"
+      "size": 13654,
+      "sha256": "ad778b03be50cb52a8e5a5933aabaf5c457f2cbde1a0f2d8e2d59de2907cac43"
     },
     {
       "path": "/explore/transmission/index.html",
-      "size": 10616,
-      "sha256": "00955f84c1a8f460d49dd220deceb9555fdae8a31d35cf57690ad8f3ffab3cfe"
+      "size": 13426,
+      "sha256": "40d6ca98efdea1aeaac0f4703f0c778dce2e8160dc6586183844c2718555d5e1"
     },
     {
       "path": "/explore/vectors/index.html",
-      "size": 10459,
-      "sha256": "89341306d9379d00015993b0a6cb113157f869c1981805b6d60e989d300aa475"
+      "size": 13115,
+      "sha256": "14d8018e09f89b7da90aff7872466269c643c8e77128c1c199033ca1d539d19d"
     },
     {
       "path": "/explore/vendor/jspdf.umd.min.js",
@@ -324,23 +334,23 @@
     },
     {
       "path": "/full.html",
-      "size": 705,
-      "sha256": "b6deb5fcb7c9c8e8973bbbecc362608b7370cd27e6103fb03b6814655ba767cd"
+      "size": 779,
+      "sha256": "c97b9082d3d83c6d99a8ecd447f163e5b7d5ad2eb4b2eecebdc387c3f30e0d9f"
     },
     {
       "path": "/help/agent-privacy.html",
-      "size": 14761,
-      "sha256": "57b07f1289303c839269fc5429adfc1ceed121ec051f625c9e093b91d0925f81"
+      "size": 18086,
+      "sha256": "45297f1bced0262d5b8c49d2ea8eb3c98bf6207d1c334520b56c57304ab3bcb0"
     },
     {
       "path": "/help/api-tools.html",
-      "size": 58719,
-      "sha256": "a359d7d6d49a15ae56589bb385570da05a954f3157cae636d04476f8de49e5f5"
+      "size": 71489,
+      "sha256": "c48735e84096ea36f74733aa8ff1e103dca96e5ae98ee446df1422fd4e1c9a03"
     },
     {
       "path": "/help/api.html",
-      "size": 42522,
-      "sha256": "e0acb1acf702401c08e94dbd3630a72d49c251cda37ff9977fb9b064f0edda66"
+      "size": 43177,
+      "sha256": "26228ef3fb681fa3204a4c8c6caaee786d8c8f70daf65b6369b81a7df440a54e"
     },
     {
       "path": "/help/catalogue-check-20261218.json",
@@ -364,28 +374,28 @@
     },
     {
       "path": "/help/eve.html",
-      "size": 8597,
-      "sha256": "a6103ad42b083711e6f7ca98e0394dfd6335e4277f125ed94827ae46ada39d2d"
+      "size": 11268,
+      "sha256": "0fa951a7c65f9b787115d54bf011cf8d16ccddb913ab1ddd48a4f1486dc856b1"
     },
     {
       "path": "/help/explorer.html",
-      "size": 8507,
-      "sha256": "490f737d5eb85694e0cda1496e302b57783b89e2b30476749de7a0eaef5d02a8"
+      "size": 11307,
+      "sha256": "51797369236f448cd2a72907c9e3888b1909e1ee6694d3c392e6baaad9926199"
     },
     {
       "path": "/help/fold.html",
-      "size": 8987,
-      "sha256": "13a3d3b0e5770de21a383d70434c0c57ef1b2942b1030a631ecb9bc3e961e564"
+      "size": 13258,
+      "sha256": "ee0262eb12d37a10a6158e95ab9fb8bc80248f47680f827607b616c815e107cf"
     },
     {
       "path": "/help/genes.html",
-      "size": 8151,
-      "sha256": "624cb3c564760125774714b508c92115ac9aa76e78bee99d54949f23657e77a8"
+      "size": 10950,
+      "sha256": "8b5708e9680fbbf696efecef33a8a78bb25d0ea594ddeed2ae29382c298f31ac"
     },
     {
       "path": "/help/identify.html",
-      "size": 7593,
-      "sha256": "dc269e8963674a850ed054dcfe9d42ebc6d8da793224ac1323dec3b837211c87"
+      "size": 10250,
+      "sha256": "4f1bab717163833bebc573a51b0c25d46ae4115b2a155bdca9deeb0d659622de"
     },
     {
       "path": "/help/images/eve.png",
@@ -579,73 +589,73 @@
     },
     {
       "path": "/help/implementation.html",
-      "size": 73397,
-      "sha256": "a50a09a90cbb4202b26bb0741b93204be63df988a09cd8b5ae1e8ff34a966f37"
+      "size": 50683,
+      "sha256": "e9abf6a6a36a4a47ea53781cb325358ef4db836cb08182f4f98b333539dc1125"
     },
     {
       "path": "/help/index.html",
-      "size": 128778,
-      "sha256": "0ee369cea68e195236b28f09032c46230be14a4b3e819809eab62fe93d8c0c94"
+      "size": 130957,
+      "sha256": "b4c9d1cd38e6baaef6d21609ed9022d4796733e8ed6f867a7e5a859f82cd8381"
     },
     {
       "path": "/help/knowledge.html",
-      "size": 8291,
-      "sha256": "8b7d83dac4c097c60dd6100cd84b1715d37221ff71e9c8454842fc1d876f308e"
+      "size": 10970,
+      "sha256": "742f86d836d4bf178022e0ac44767e51954e4672b639c65778a31202a74c6128"
     },
     {
       "path": "/help/literature-check.html",
-      "size": 75054,
-      "sha256": "c33af9f5b83f97f1bd058e1ed802c7fa0f39288575efb831a92187db024065ff"
+      "size": 78265,
+      "sha256": "71694438068b9319a1cdba863b2edaa6b58d0f0b6c11b437a08de9a83f250450"
     },
     {
       "path": "/help/literature.html",
-      "size": 11994,
-      "sha256": "06eb2381adf0b7c23a7b5da1e9df27438cfde0768478d4271dacdfc3a8842383"
+      "size": 14675,
+      "sha256": "939280c36bed47da0d54556121a22042b69f7a57ad49d163559306cfabeff14b"
     },
     {
       "path": "/help/mcp.html",
-      "size": 51947,
-      "sha256": "44ee4c96034029aeecf4e05d37e00013aaa53ce52296aebc139590ab3a9379bb"
+      "size": 68322,
+      "sha256": "090ae896907ecad4ceda437599bd2d2a7a8b12e26d72b268b1a7d0c406a64131"
     },
     {
       "path": "/help/metabuli.html",
-      "size": 415,
-      "sha256": "d0cff76b172c5f8b31906b8bb5e68077e678accd9ca12487a9b8496f02e83dcf"
+      "size": 489,
+      "sha256": "013a602b823c57baed9ea84cd19a9c2a18cab9e29ef3ed3a83719df60a60e51a"
     },
     {
       "path": "/help/onekp.html",
-      "size": 8219,
-      "sha256": "b39a079f969e0eb56e6d994bab9e85806e79c9574c2e8303d5f4b901e1550906"
+      "size": 10882,
+      "sha256": "4d3c20bb35e1d68e2381708457faaa34b8924ef5c9f583d73b7fd4b36d5ad919"
     },
     {
       "path": "/help/orfann.html",
-      "size": 26869,
-      "sha256": "1a6f423e4b586fddc3db8b46dbd6a1eab2f5b2d988bcb80e3ad26a906d1885c6"
+      "size": 29867,
+      "sha256": "4c42d438cb0c53c12e8bd32e6a055e2dd1b791cc763e5e82cad47b861d9df593"
     },
     {
       "path": "/help/output-formats.html",
-      "size": 81117,
-      "sha256": "38596951cdbb25f538b492b943a79d9f7dbf0c5ea28ef3199c7cdc3819442fc5"
+      "size": 92960,
+      "sha256": "a0ee5711ac47a1a937389fddf6c902486d7c6c1fcd9be482991128e9c4f4d104"
     },
     {
       "path": "/help/pamirdb.html",
-      "size": 9567,
-      "sha256": "c6d7351b6c2abddd59478a87c891a417f9dee23da05d56866d4bdf39f3e9f5c7"
+      "size": 12262,
+      "sha256": "b22c9f761023eb7bb33c0e6172b6476218d49ecf3bb0efdc5d73a3cbed771750"
     },
     {
       "path": "/help/parameter-wiki.html",
-      "size": 72344,
-      "sha256": "4fd20a89a0b029678700917b1a4aad6389bb6ebd9f31824a345082da4e10520f"
+      "size": 92186,
+      "sha256": "313206ae463446e2f534b4890af5590115da05b88b808e00176f8aa240bce38f"
     },
     {
       "path": "/help/photos.html",
-      "size": 8285,
-      "sha256": "0c9c682a8405677d7f6e1855152d83012cd7807f162db5dfb8064bd16419ce43"
+      "size": 11074,
+      "sha256": "30897355edef0c1519c69628e41509bd6e02d2a501097deb5a1dbb6bc30d63ed"
     },
     {
       "path": "/help/phylo.html",
-      "size": 8620,
-      "sha256": "437ba76ddb7d4a37287e6e00b2ccb9d9f1902ed280b92de3bd0a8172a7c670d3"
+      "size": 11351,
+      "sha256": "eb7e6784ed84423e83ee691b13147af96679614f412d2780ce176c18ac35470f"
     },
     {
       "path": "/help/portal.css",
@@ -654,8 +664,8 @@
     },
     {
       "path": "/help/primers.html",
-      "size": 14841,
-      "sha256": "6c8c42a4c697fd384952ae3233fb2924a2e4f0987b0a6e49acd1728eec7acd45"
+      "size": 17544,
+      "sha256": "e2417ab1a5c762c53657193131af44c73c095312ec0d5f8beb7cef47901cdfd7"
     },
     {
       "path": "/help/qa-study-20261218.csv",
@@ -669,8 +679,8 @@
     },
     {
       "path": "/help/qa-study.html",
-      "size": 12354,
-      "sha256": "a106eebc36d783047a1f57a49174f8d42656bd003d6c46c0496ad93f01bca5f9"
+      "size": 15746,
+      "sha256": "50f046a36c29a870fde3c2d908786e90c224ace7eb1c4464d9830d8784eb723b"
     },
     {
       "path": "/help/record.css",
@@ -679,73 +689,83 @@
     },
     {
       "path": "/help/reference.html",
-      "size": 24740,
-      "sha256": "f0ba25ad0c35af5c61be95688a72bf383195a294af7ace4d43b67d0b7aa6f674"
+      "size": 27683,
+      "sha256": "9614d6d3466c00319e3dbdbf0ea93bdeb73b00320c461f36653b998b62fec4cc"
     },
     {
       "path": "/help/relations.html",
-      "size": 9127,
-      "sha256": "5acc03384feb79afb449a646b9db50b6349504b0d03fbbbf3265bc6e4e89eaf0"
+      "size": 11870,
+      "sha256": "37138e406a8d5bc7719d897a2ecc26518c9f9a2f61aa9c50481606b3b916694b"
     },
     {
       "path": "/help/releases.html",
-      "size": 13251,
-      "sha256": "1dea04e39c01455f4661c0f7ea7b7de29d2cec4e604ef9d2879060be79165300"
+      "size": 16366,
+      "sha256": "0916b3b4b4bf8ffc4ddb741b5482ec912e04f17792ae9da8a68295fb5fdd7c7c"
     },
     {
       "path": "/help/resources.html",
-      "size": 83824,
-      "sha256": "2245963f67a30d264b7735cf4fbfb549e2a31ed8a766afdd9ee2496b69c28443"
+      "size": 85427,
+      "sha256": "36d76360cc26711b27cbd3ac77f890f87bab51ae2d9597988e683f66044b5c55"
     },
     {
       "path": "/help/review-example.html",
-      "size": 20695,
-      "sha256": "0bfe565af8a392bd19f11f3b28759a5a73723e5bb6a510b861cef02a708149ad"
+      "size": 23970,
+      "sha256": "f372e0fcba24caf0bec43ab08a5f910f3eff0d1fb35dbc5fa536b0e331a06459"
     },
     {
       "path": "/help/saved-result.html",
-      "size": 8506,
-      "sha256": "42ae6b539b6dc114651d8a79adf7f9512217308120628c8f3db72fe22aa2994d"
+      "size": 11756,
+      "sha256": "86d6ad6845519bf182c600339e1977b61215d0b1874c34cdaeb5e3195f45ec45"
     },
     {
       "path": "/help/taxablast.html",
-      "size": 9907,
-      "sha256": "39db93875c889ffa3942a35a6c86c5dace70d1ee1c155e5e5b204e87f2a28d83"
+      "size": 12902,
+      "sha256": "d93cf6db4e6b1fa205f51ec95482c91b62eb481113c33a548745061bfad17581"
     },
     {
       "path": "/help/tutorial-zh.html",
-      "size": 26972,
-      "sha256": "d64677baf26efd64b8f1fcbdb274e10f727d45931f67c9e5225c3c16ba4f4b18"
+      "size": 30317,
+      "sha256": "e704808d62599b790497a8d1b4d4e4b1b2a9ee89eb8be689a4f10cdced725190"
     },
     {
       "path": "/help/uniprot3d.html",
-      "size": 9603,
-      "sha256": "99e4446be03f2546cb547853e6cc2b36684c248cbfde7d3ef05cb954563031ab"
+      "size": 12346,
+      "sha256": "26d16d56de793182be9dc92d1912b3fff847990669a9e11b33aa9fc561f23f96"
     },
     {
       "path": "/help/vector.html",
-      "size": 8619,
-      "sha256": "737bfbb23cc766bdbe1c97d63e8348ecaa9a0c7a096fbc3ba24ff7cfd04af3fc"
+      "size": 11296,
+      "sha256": "12f9fb089ca68c8deb3156b551b6878fc2af5d78725545f52dd8e0017c4d1c3d"
     },
     {
       "path": "/help/virus-profile.html",
-      "size": 11566,
-      "sha256": "ccaf1ed1bd903b599ac475326638c9ece0bb4195361b899384c155f1efede890"
+      "size": 14589,
+      "sha256": "9b662fba7a6973f77bd4a085dc3c965cad6f0e40ce607197a9558b176401a51e"
     },
     {
       "path": "/help/virus-structure.html",
-      "size": 26096,
-      "sha256": "57d824d8c7772c59c6444d913056e45a1becb49d4284cb6679fdb1e83f67a133"
+      "size": 29422,
+      "sha256": "bdd3e712c4cdd43dd215460afc239f3a66030a626a6a157fe410543eeb7bb22d"
     },
     {
       "path": "/index.html",
-      "size": 168958,
-      "sha256": "88ac09862c98990fa9a9e899f5132dc76a23e69ea7eb406813526cbe4d20a1c7"
+      "size": 153717,
+      "sha256": "4211cbd572ef153c70dfc9dda02d3b62f3b794afd145c245851cf5d8b6dd6e9a"
     },
     {
       "path": "/lib/3dmol/3Dmol-min.js",
       "size": 524222,
       "sha256": "77376dd00b1b002f74a6cc56cca9a7ca400d7f9f9ecd3dc650757ebacf19129c"
+    },
+    {
+      "path": "/lib/agent-browser-bridge.js",
+      "size": 14684,
+      "sha256": "b152393938775e8fa8ba20543dbcf119519691c0e261b785dd0cdceeda1b3bdb"
+    },
+    {
+      "path": "/lib/agent-inline-entry.js",
+      "size": 66214,
+      "sha256": "9b38a1e94695dc31d5b5ce5d61d7b8f0e15ac89baab167bab35e99712daeb7a2"
     },
     {
       "path": "/lib/agent-search.css",
@@ -759,8 +779,8 @@
     },
     {
       "path": "/lib/ai-assistant.js",
-      "size": 122040,
-      "sha256": "e5449d5c4f0e9d6b5b44d2b62c8d2de8813d16767c09cca9e848681d82c21be5"
+      "size": 148029,
+      "sha256": "a917cab21f28d9990be6ce24328138ec3897b7ccb2f998a48e8069ad85c06778"
     },
     {
       "path": "/lib/autofill-guard.js",
@@ -888,9 +908,29 @@
       "sha256": "a52b0c315fb7868dbc1022d6be1da2acd085ebb3be83c6255489aaebaf8fc26e"
     },
     {
+      "path": "/lib/home-client.js",
+      "size": 7102,
+      "sha256": "6b2d5f47dafbd9832d92781b63946a3b4945bb4c3d6380806c3def2fb679fbbf"
+    },
+    {
+      "path": "/lib/home-counts.js",
+      "size": 4276,
+      "sha256": "950f450a7ce99cba803b178daea9fd5e59c241a07659b5fd2bd0b8f432b09eaf"
+    },
+    {
+      "path": "/lib/home-extras.js",
+      "size": 5433,
+      "sha256": "134eea0a23c521e532e43b46d265aef2ceeec5bf401bee70d3d64f8d0af9b1db"
+    },
+    {
+      "path": "/lib/home-search.js",
+      "size": 23496,
+      "sha256": "b89fd5386ccfa175598440f292fd56240c482a79ae20df209111b5ad3301a89f"
+    },
+    {
       "path": "/lib/home-showcase.js",
-      "size": 37876,
-      "sha256": "5bb39e25d957ebd620c9b19824242dbd3c78baf579d10c675ba5f76d86b6d5f6"
+      "size": 38544,
+      "sha256": "fdebbc425efd39412f9704ac41a6c50ab5fcbd54a746aa2bb246279a48c8975c"
     },
     {
       "path": "/lib/icons.js",
@@ -1589,13 +1629,13 @@
     },
     {
       "path": "/lib/local-tool-bridge.js",
-      "size": 27724,
-      "sha256": "b73291fc695988da5b23f31a22023664d5601804642bd4187117f74c07ca97ec"
+      "size": 17304,
+      "sha256": "ff9b337a5ea43b576a01546ec28842745df1dfb57f20fa151b14b2341a459d63"
     },
     {
       "path": "/lib/local-workbench.js",
-      "size": 28485,
-      "sha256": "1271c472bb31a362ad7e9cebd0a0df41aa231781130f517ad7a21c6628f53365"
+      "size": 30551,
+      "sha256": "452a6da51b14d03a42bcb9a51b7efd7744863fdde4b4a1cac3e1ec572cf45271"
     },
     {
       "path": "/lib/markdown-it/LICENSE",
@@ -1628,6 +1668,11 @@
       "sha256": "c9a953a93f7778557cde9b12091a606dc89454fadca7f9d4f5f1e3ab6ca7aa0d"
     },
     {
+      "path": "/lib/online-presence.js",
+      "size": 2998,
+      "sha256": "61d1229a73f5947595025febafbbbae026817e3766606d0850bf8229370555c6"
+    },
+    {
       "path": "/lib/page-copilot.js",
       "size": 16695,
       "sha256": "897f529f6a1efe68e853f8bd74b2cdfe84cb4f5e4d992a8927a5939015d3771c"
@@ -1653,9 +1698,24 @@
       "sha256": "4d24741f5f35c52127ace66e637e48c66c25d2a4915306d514516f797721527d"
     },
     {
+      "path": "/lib/pvdp-agent-sdk.js",
+      "size": 45358,
+      "sha256": "e5bc85300a70362cbb6b148825a821bf56fb32e9c68a4d05a682872bbb3f42e4"
+    },
+    {
       "path": "/lib/pvdp-interior.css",
       "size": 172890,
       "sha256": "47dc799f3bc85e0c9066fb83a6d849040f5cff4a254809aad6a0cea2c49f8aa9"
+    },
+    {
+      "path": "/lib/pvdp-tour.css",
+      "size": 8921,
+      "sha256": "f6f388329191ad4f6fc04528b2f2a4f21ad580a6d8113814b561b88dcfab4f5e"
+    },
+    {
+      "path": "/lib/pvdp-tour.js",
+      "size": 92552,
+      "sha256": "c9aac2d7b043f843374e2d4b4589755c1d136ea20194249406fce87b671c3114"
     },
     {
       "path": "/lib/ref-embed.css",
@@ -1688,9 +1748,49 @@
       "sha256": "334e8652316e34b36b121ec398f8ff721dd582abb572a5fc5d4dc51cd8591d2a"
     },
     {
+      "path": "/lib/rum.js",
+      "size": 5193,
+      "sha256": "1ca855c38184d94de4605319cb290f177513fdc044598a04ce4f3bcbbd2e0d05"
+    },
+    {
+      "path": "/lib/site-enhancements.css",
+      "size": 1592,
+      "sha256": "ac3b649bd340501fe26fc06b308c08497f45bf1330a2e11a4f72f5e2b2d54523"
+    },
+    {
+      "path": "/lib/site-nav-account.js",
+      "size": 4850,
+      "sha256": "e1c0b07b8f73eb63d223835edb7fec122295a0e35356bf41a9d10da3d0ab485b"
+    },
+    {
+      "path": "/lib/site-nav-enhancements.js",
+      "size": 5363,
+      "sha256": "aa4e0a771a20d2e9f78265403587201210004e4102e31539eb49fb44e39ceed2"
+    },
+    {
+      "path": "/lib/site-nav-footer.js",
+      "size": 8042,
+      "sha256": "9eb2eb7342d8c19aeef4dd0ae829bc2c2caafdd545d10f54e4f84eed47da3615"
+    },
+    {
+      "path": "/lib/site-nav-integrations.js",
+      "size": 6382,
+      "sha256": "0d08f75b7ad1644aa5538a602d687dee89c6eb6caae98f32874a520b9bc35970"
+    },
+    {
+      "path": "/lib/site-nav-rail.js",
+      "size": 5189,
+      "sha256": "ba0b5617fbc46445b77f46a9d2b0233f7d37877807be44bc4230d1e56c1df589"
+    },
+    {
+      "path": "/lib/site-nav.css",
+      "size": 27949,
+      "sha256": "282dcfa698ac01d3c745618622510ff1745160568bee7283313aca4f8f786473"
+    },
+    {
       "path": "/lib/site-nav.js",
-      "size": 143648,
-      "sha256": "19fec2dcf4996ad0ec38e210e0ac4833d6de68e41aba7bf0532431a2976a9525"
+      "size": 89966,
+      "sha256": "3863714b6cad23d1502ae7b8353a2c378f37fbdba4e4af9db1b894d886511f33"
     },
     {
       "path": "/lib/site-version.js",
@@ -1713,6 +1813,61 @@
       "sha256": "9b197c8ec2fab4be7daa430f2dce04f4d4d2d695f8a56874726ce4513bf695bb"
     },
     {
+      "path": "/lib/tool-adapters/consensus.js",
+      "size": 4339,
+      "sha256": "efae3fb8631dbd1eb7ce72283572039b39766677a06e0ff999e387bd4d9c113f"
+    },
+    {
+      "path": "/lib/tool-adapters/docking.js",
+      "size": 3987,
+      "sha256": "12b208ba186eddf867f4031b26f12c4045c029e67b03823c899ba1ef7fdfc42d"
+    },
+    {
+      "path": "/lib/tool-adapters/phylo.js",
+      "size": 2684,
+      "sha256": "fc05386a148035e9f26b9fcb361509d000f90d09f2d178e26cec50b98f1e0816"
+    },
+    {
+      "path": "/lib/tool-adapters/sdt.js",
+      "size": 2889,
+      "sha256": "1961f0b6a24dec96915cabc70184426dc9291609cccb2e5bbe5b941864c18d99"
+    },
+    {
+      "path": "/lib/tool-adapters/virus-assembly.js",
+      "size": 6245,
+      "sha256": "e09649a41a957f0f4f8bbb3e7f764b4790ffa9ef5cf97538882f19d82be7e9de"
+    },
+    {
+      "path": "/lib/tool-adapters/walrus.js",
+      "size": 4517,
+      "sha256": "a23977d3c744b2aa557d52946e0357af30a8616a9fc163491f188d34094be903"
+    },
+    {
+      "path": "/lib/tool-progress.js",
+      "size": 24443,
+      "sha256": "344f7a7f2a2b92842923d4743da860248218dce8f57a1934c8427e1186353360"
+    },
+    {
+      "path": "/lib/vendor/driver/driver.css",
+      "size": 7539,
+      "sha256": "9b47907a54c7629054ff09e5fbb7bcd139d672f69efd39df47862f337a3f9a9e"
+    },
+    {
+      "path": "/lib/vendor/driver/driver.js.d.ts",
+      "size": 7964,
+      "sha256": "ed55639f3473e4943b2076af06fe416cab6bbe2596884a0857d6f1b2a8e4c0ae"
+    },
+    {
+      "path": "/lib/vendor/driver/driver.js.iife.js",
+      "size": 47077,
+      "sha256": "9ef0eb2b57694145f881c225e61c988df73c03da36f3b2b176de744c17cf1e0d"
+    },
+    {
+      "path": "/lib/vendor/driver/LICENSE",
+      "size": 1067,
+      "sha256": "ec3ce3a08736fefd6a03a6d5b52b0705e6919fe06de9d7bd3fb63dcfb492d76d"
+    },
+    {
       "path": "/lib/vendor/page-agent/LICENSE",
       "size": 1141,
       "sha256": "3ff6f9c89e0345c71190bc312a1a6f4ce76a2c374519470b466bf75864b08c59"
@@ -1729,13 +1884,13 @@
     },
     {
       "path": "/lib/virome-cloud.js",
-      "size": 13258,
-      "sha256": "9c8ea8b641598b49b4925f2fba1a33b0d2d1a5a5b6563aa03ac2f62e22532d7c"
+      "size": 14456,
+      "sha256": "fbbb155fb96731554c5ea0d8fea7b505ce14a231250312f847c5f5a6688f8fab"
     },
     {
       "path": "/lib/virus-search.js",
-      "size": 19710,
-      "sha256": "a2fed316864b01b3816b27c2871a63914231bdfca31316f0823bd2d0ce226325"
+      "size": 19141,
+      "sha256": "d7800a4968246ecf682fc48449619cbec575d5f710adb90692cbda7c633c0c93"
     },
     {
       "path": "/lib/world_110m.json",
@@ -1749,38 +1904,38 @@
     },
     {
       "path": "/license.html",
-      "size": 13641,
-      "sha256": "7f86d62a2945d590674d6919235e98dbf0662ab4d83431dd373b0aa48c38ee1b"
+      "size": 16922,
+      "sha256": "49b6e8bbfdcce5dfbcad0478776540cf3bd1fe185e0fb173b1f04f6f89957c34"
     },
     {
       "path": "/local-workbench.html",
-      "size": 24194,
-      "sha256": "ca4acc20e3d84ef358ed1472a89e273f21c8d1477f8403186d49e745eb3fc4e6"
+      "size": 27597,
+      "sha256": "4b98b50a05e69154f7c2294168c98d3f6d22cd551a292beba255fe61ba199885"
     },
     {
       "path": "/methods.html",
-      "size": 51868,
-      "sha256": "9e98bccc79bbd18ba15bec5daf5858c0bdfd710a879ded5758c68116ea23160e"
+      "size": 51872,
+      "sha256": "4ff4e08c1c20072849d379feda235807d20b821dee1f3be114bd469a69671a43"
     },
     {
       "path": "/nonsegmented.html",
-      "size": 928,
-      "sha256": "3c8f8053e312ce4850f72b4713aaa88c752591fd1719d351d13724f687917c4e"
+      "size": 1002,
+      "sha256": "22a29896ad4aa8fd7cc34547d142d6a24eef1a67abce6ee5dcef57514492a917"
     },
     {
       "path": "/numbers.html",
-      "size": 18999,
-      "sha256": "14cea7c047c53b9de4f7be06d59f84d954111d9f50e1373c640d4a061fd50483"
+      "size": 22148,
+      "sha256": "d398a27903c10cffda723f6849e63f1322dc2e820cad99b6c6caeb28438b2bd4"
     },
     {
       "path": "/overview/analysis/index.html",
-      "size": 933,
-      "sha256": "eec42745131986669bff7fadf2686c3a7b8551b0e0594ba205abc526c0f230f6"
+      "size": 1072,
+      "sha256": "024c78bb8fe5d1ea05272e429884cc92c25912ddde3395d5c66ab6b5027f57ce"
     },
     {
       "path": "/overview/diseases/index.html",
-      "size": 19124,
-      "sha256": "12c2d59a3b235eadd2a410aa5465cfefd7b10ae0a94832e6ca2d8365e6e98660"
+      "size": 22284,
+      "sha256": "4f5d6084cbb876fae01e5a14dbe72ae076fbecb8ca7b65233eb1645839726231"
     },
     {
       "path": "/overview/figures.css",
@@ -1789,8 +1944,8 @@
     },
     {
       "path": "/overview/figures.js",
-      "size": 25391,
-      "sha256": "9084077af8794df7fc0ebc7c8eec963456e2bc26b7ccf09e9d054fde16343405"
+      "size": 25839,
+      "sha256": "d14e30d9690d17e75e53eab1dd9208cbd69d9564483b377ed9808120993eb6ad"
     },
     {
       "path": "/overview/hub.css",
@@ -1809,8 +1964,8 @@
     },
     {
       "path": "/overview/knowledge/index.html",
-      "size": 15671,
-      "sha256": "814f323fdcaf0c2bcccb8abf11846a8a7cda10647610e73ea0a42e74adf9581e"
+      "size": 18857,
+      "sha256": "c029cc88b95a8eb18e3c307246c863368f73d5f2addb61190e8a75ae5f31db65"
     },
     {
       "path": "/overview/photo-counts.json",
@@ -1829,38 +1984,38 @@
     },
     {
       "path": "/overview/sequences/index.html",
-      "size": 18157,
-      "sha256": "8a0bdabdba7c0403eabb83723ba11f201a11d865c9a0353aef4899e43d1a0005"
+      "size": 21397,
+      "sha256": "0af1aa8f3d8b6a154c6718ebf25bed615becf7fc34422a7243eca33e797a2637"
     },
     {
       "path": "/photos.html",
-      "size": 63642,
-      "sha256": "5c1652ce821a4d5e20ad7f639b6d847c26ab1ff651ba60e225eeba8db5f1e2f0"
+      "size": 67664,
+      "sha256": "1dcdb2c39b15a8bdaf0b604ff6dd151d7a11ee14a061e878c9bc1fa8084e02d3"
     },
     {
       "path": "/privacy.html",
-      "size": 26049,
-      "sha256": "6025c03bf603fc7f23428e69c099680da6d83048aee7af2a4c116c53f07db3d9"
+      "size": 29206,
+      "sha256": "35ea5e6a60eb7500978a693992169c037cefc98d36aec804a8153ed8e8258d58"
     },
     {
       "path": "/reference_index.html",
-      "size": 22667,
-      "sha256": "59f9024dfc0e8c5be6b586aa6d7109019270666e321b914d4a18c5aa4515b785"
+      "size": 25625,
+      "sha256": "b1c3bcb145bac603336e614a5ea639cf96de96dacf42eae3b4e7bc02184fcb62"
     },
     {
       "path": "/resources.html",
-      "size": 79383,
-      "sha256": "3c6b9a9002ad60353ac69d9ed349a2ad804a24ae33d4fd2d2d9a0f868276ca82"
+      "size": 82526,
+      "sha256": "fda333c240340cffe3bbae9d8aa40961c44f6c59b3a3d586d3369909ff14add0"
     },
     {
       "path": "/segmented.html",
-      "size": 913,
-      "sha256": "1e0b351b89ee08a0296220f483fc974007181c88220a77d361c27b96da89552f"
+      "size": 987,
+      "sha256": "27881639b570e09dfc09e841a515bb32555369a5078af691887b185021363d46"
     },
     {
       "path": "/sequences.html",
-      "size": 12700,
-      "sha256": "ac2c7235fcc8cdb7f32a5beeb479e3d7eeaee705cb3529d88b97260b5e9d63e6"
+      "size": 16465,
+      "sha256": "fac7f843f611ee2d3491deccb149347ed16998051555d1e2be65861b8f468fe6"
     },
     {
       "path": "/statistics/app.js",
@@ -1894,13 +2049,13 @@
     },
     {
       "path": "/statistics/coverage/index.html",
-      "size": 28489,
-      "sha256": "747b834e8d879e257a9c40cbc8e18b02669bff8794452ef36bffc1b95b1690a5"
+      "size": 31806,
+      "sha256": "a18e2e13f7e42c3fbeba83d1e515f6ca6617ea7ade702522f3f436f2d8304f6e"
     },
     {
       "path": "/statistics/index.html",
-      "size": 22334,
-      "sha256": "f41839c64034f274e54cddc088ae7461e4cfe3ccde98968b205331af9d34cd8d"
+      "size": 25282,
+      "sha256": "71b7a628b6e55ab47f4a405eec386574067924ed5b8e534e1481f0943edf5769"
     },
     {
       "path": "/statistics/overview/app.js",
@@ -1929,28 +2084,28 @@
     },
     {
       "path": "/submit.html",
-      "size": 37318,
-      "sha256": "782f9d163dd636980395fe1e1d10f2ad098b1ac53b98a66e2b361c3043d4288b"
+      "size": 41018,
+      "sha256": "6803a8c68a4976ad846dfb033edb9eda3b47e7d3a636c513454afe997306c973"
     },
     {
       "path": "/terms.html",
-      "size": 24173,
-      "sha256": "bf29b81f983ae453640c491c586c25691ea4b7c0af96f4b6e44d8f4ef8ef7219"
+      "size": 27362,
+      "sha256": "d2cebf363dcfa46967f260a9fb664e72e913478528bc06f65e0fbc1cc7cacc2f"
     },
     {
       "path": "/viruspage/app.css",
-      "size": 83659,
-      "sha256": "4ab9cbcc6f9a6f107982e97af5e124f253f1dd647d37bfeb82b13ed09983cad7"
+      "size": 83842,
+      "sha256": "9e2e86aeb5142322d23eae6d06fec2815f3909e5b50e457051da71c0c725004e"
     },
     {
       "path": "/viruspage/app.js",
-      "size": 306748,
-      "sha256": "20e035887637d773555b294d3ea42b8a0fc9e6681504cdbfad3ecc29156e58cb"
+      "size": 317747,
+      "sha256": "b85b0fad5348f1a75c42c91936f19fd0c358b89de9bbec7c334307894d1145ac"
     },
     {
       "path": "/viruspage/control.html",
-      "size": 4979,
-      "sha256": "651df792f704e0ba5564d8a982d431d3420bcc32c48415d00caea7af6ff3f9ff"
+      "size": 7798,
+      "sha256": "4b0e1a02198eeb52fe3d2d56847674223a254bf8dc5085e38bd8638477f14c9d"
     },
     {
       "path": "/viruspage/css/fornac.css",
@@ -1959,13 +2114,13 @@
     },
     {
       "path": "/viruspage/distribution.html",
-      "size": 7133,
-      "sha256": "36f5d05cb1ab53cb52786983b80bf00714a79d19b570d5e3c597dec3b36ee6b5"
+      "size": 9757,
+      "sha256": "c5807e7c8124960d486c4805fe37e9df92f199cfdc46af8f5919499e96906101"
     },
     {
       "path": "/viruspage/dossier.html",
-      "size": 4839,
-      "sha256": "fb400bbb0ce382640ecdf4906efba95767b95db67fd5837aea125d11a7d26727"
+      "size": 7350,
+      "sha256": "0cbc9730466988635beda33f7d761bbcd59ea9a1d544cabac5c41eed85fa2058"
     },
     {
       "path": "/viruspage/history.css",
@@ -1979,13 +2134,13 @@
     },
     {
       "path": "/viruspage/index.html",
-      "size": 5298,
-      "sha256": "aa3f507348ca6f37715867b470941e5074644a2e553c15bf29faf5996cef7a18"
+      "size": 7989,
+      "sha256": "f8cb78e0e0dcfff439567a0474fdafd88edea82bcfd63805393885d3b229578f"
     },
     {
       "path": "/viruspage/methods.html",
-      "size": 65608,
-      "sha256": "4c0f1c4845c367e083d79341df26e445df2d830f8efe610d6b0e0f8ac5dd267f"
+      "size": 69193,
+      "sha256": "c86a16debe933e8b73cfe31b7cf9759f78dc4ed1d00aac89e9b226499f0410fc"
     },
     {
       "path": "/viruspage/README.md",
@@ -1994,13 +2149,13 @@
     },
     {
       "path": "/viruspage/regulation.html",
-      "size": 4962,
-      "sha256": "07bddfa76d895c0950d8633ed04fd866d22b9ad2d7ce03acc73cb5e95f8f1137"
+      "size": 7599,
+      "sha256": "4507d187b92d9274784c457c3222969467d8d6165de7ff2c68ff463bdb1a1171"
     },
     {
       "path": "/viruspage/sequence.html",
-      "size": 5092,
-      "sha256": "cabf88b1d430c245a60dd2463688e7a8c4392d660cc55c1c4bae8f89c9ad97e4"
+      "size": 8009,
+      "sha256": "160f00820cc0acf32a60dbaa9fd418d583ba54a3661996b401d90efaee1267a9"
     },
     {
       "path": "/viruspage/sitemap.xml",
