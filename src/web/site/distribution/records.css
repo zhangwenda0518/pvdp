@@ -18,3 +18,18 @@ body{margin:0;background:#f4f7fb;color:#183b55;font:15px/1.55 system-ui,Arial,sa
 @media(max-width:650px){#dist header{padding:14px}#dist td,#dist th{padding:7px;font-size:12px}}
 
 @media(max-width:650px){#dist #sources{grid-template-columns:1fr;gap:8px}#dist #sources>div{display:grid;grid-template-rows:1fr auto 3.2em;align-items:start;padding:10px 6px}#dist #sources b{font-size:clamp(14px,4.4vw,19px)}}
+
+#map output{max-width:min(460px,calc(100% - 16px));line-height:1.45}
+#dist .reg-summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:10px 0 0;font-size:13px}
+#dist .reg-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid;font-weight:600;white-space:nowrap}
+#dist .reg-chip.q{color:#8a1c12;background:#fdecea;border-color:#efb6ae}
+#dist .reg-chip.r{color:#7a4a08;background:#fdf3e2;border-color:#e7c58a}
+#dist .reg-chip i{width:15px;height:11px;border-radius:2px;display:inline-block}
+#dist .reg-chip.q i{background:repeating-linear-gradient(45deg,transparent 0 3px,#a51c12 3px 5px)}
+#dist .reg-chip.r i{background:repeating-linear-gradient(45deg,transparent 0 3px,#b06a12 3px 5px)}
+#dist .reg-note{color:#51687b;flex:1 1 260px;line-height:1.45}
+#dist .reg-toggle{padding:5px 10px;font-size:12px}
+#dist .reg-toggle[aria-pressed=true]{background:#eef6fb}
+#legend i.hatch{border:1px solid #c8d8e3;border-radius:2px}
+#legend i.hatch.q{background:repeating-linear-gradient(45deg,transparent 0 3px,#a51c12 3px 5px)}
+#legend i.hatch.r{background:repeating-linear-gradient(45deg,transparent 0 3px,#b06a12 3px 5px)}
