@@ -32,7 +32,7 @@ import sqlite3
 import tempfile
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -50,6 +50,24 @@ _SECRET_RE = re.compile(
     r"passwd\s*[:=]|secret\s*[:=]|bearer\s+[a-z0-9._-]{8,}|access[_-]?token\s*[:=])"
 )
 _SECRET_REPLACE_RE = re.compile(r"(?i)(pvdb_ak_[0-9a-f]{8,}|sk-[a-z0-9]{10,}|bearer\s+\S+)")
+
+
+# Preferences persist; project and evidence context expire unless re-confirmed.
+_TTL_DAYS = {"project": 90, "feedback": 90, "entity": 30, "reference": 30, "note": 30}
+
+
+def _freshness(kind: str, updated: str) -> Dict[str, Any]:
+    days = _TTL_DAYS.get(kind)
+    if days is None:
+        return {"expires_at": None, "stale": False}
+    try:
+        stamp = datetime.fromisoformat(updated.replace("Z", "+00:00"))
+        expiry = stamp + timedelta(days=days)
+        now = datetime.now(timezone.utc)
+        return {"expires_at": expiry.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "stale": not stamp <= now < expiry}
+    except (TypeError, ValueError, AttributeError, OverflowError):
+        return {"expires_at": None, "stale": True}
 
 
 def _now_iso() -> str:
@@ -129,6 +147,7 @@ class MemoryStore:
             "status": row["status"], "hits": int(row["hits"]),
             "created_at": row["created_at"], "updated_at": row["updated_at"],
         }
+        out.update(_freshness(row["kind"], row["updated_at"]))
         if with_owner:
             out["owner"] = row["owner_key"]
         return out
@@ -167,7 +186,7 @@ class MemoryStore:
                 (ok, project_id, kind, key))
             row = existing.fetchone()
             if row is not None and key:
-                merged = self._merge_text(str(row["content"]), clean)
+                merged = clean if self._row(row)["stale"] else self._merge_text(str(row["content"]), clean)
                 conn.execute(
                     "UPDATE agent_memory SET content=?, confidence=?, source=?, "
                     "updated_at=?, hits=hits+1 WHERE id=?",
@@ -218,7 +237,8 @@ class MemoryStore:
                + " ORDER BY updated_at DESC, id DESC LIMIT ?")
         with self._lock, self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
-        return [self._row(r) for r in rows]
+        items = [self._row(r) for r in rows]
+        return items if include_archived else [it for it in items if not it["stale"]]
 
     def search(self, owner: str, query: str, *, kind: Optional[str] = None,
                limit: int = 10) -> List[Dict[str, Any]]:
@@ -264,7 +284,7 @@ class MemoryStore:
                     "kind": kind, "key": key, "content": content,
                     "project_id": project_id, "source": source, "confidence": confidence})
             keep = rows[0]
-            merged = self._merge_text(str(keep["content"]), clean)
+            merged = clean if self._row(keep)["stale"] else self._merge_text(str(keep["content"]), clean)
             conn.execute(
                 "UPDATE agent_memory SET content=?, updated_at=?, hits=hits+1, "
                 "confidence=MAX(confidence, ?) WHERE id=?",
@@ -428,6 +448,9 @@ def build_memory_context_prompt(memories: Iterable[Dict[str, Any]], *, max_chars
     for it in memories or []:
         if not isinstance(it, dict):
             continue
+        if it.get("stale") or (it.get("updated_at") and
+                               _freshness(it.get("kind"), it["updated_at"])["stale"]):
+            continue
         content = " ".join(str(it.get("content") or "").split())
         if not content:
             continue
@@ -509,10 +532,11 @@ class NoteStore:
         return {"id": int(row["id"]), "project_id": row["project_id"],
                 "key": row["note_key"], "title": row["title"], "body": row["body"],
                 "tags": tags if isinstance(tags, list) else [],
-                "created_at": row["created_at"], "updated_at": row["updated_at"]}
+                "created_at": row["created_at"], "updated_at": row["updated_at"],
+                **_freshness("note", row["updated_at"])}
 
     def list(self, owner: str, *, project_id: Optional[str] = None, query: str = "",
-             limit: int = 20) -> List[Dict[str, Any]]:
+             limit: int = 20, include_stale: bool = False) -> List[Dict[str, Any]]:
         ok = owner_key(owner)
         clauses = ["owner_key=?"]
         params: List[Any] = [ok]
@@ -525,6 +549,8 @@ class NoteStore:
         with self._mem._lock, self._mem._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         items = [self._note_row(r) for r in rows]
+        if not include_stale:
+            items = [it for it in items if not it["stale"]]
         q = str(query or "").strip().lower()
         if q:
             terms = [t for t in re.split(r"\W+", q) if len(t) >= 2][:8] or [q]
