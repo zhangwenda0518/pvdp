@@ -266,7 +266,11 @@ def main():
 
     # G. JSON parse
     for root, dirs, files in os.walk(SP.DOCS_ROOT):
-        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        # `data/` is a symlink to data/site on deploy hosts and a materialised
+        # copy in Windows checkouts; its 80k+ payload JSONs are covered by the
+        # data-contract tests, not this site gate (walking them takes minutes).
+        dirs[:] = [d for d in dirs if d != "__pycache__"
+                   and not (d == "data" and os.path.abspath(root) == os.path.abspath(SP.DOCS_ROOT))]
         for fn in files:
             if not fn.endswith(".json"):
                 continue
