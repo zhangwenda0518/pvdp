@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 MIN_INTERVAL_S = 10
 MAX_INTERVAL_S = 30 * 24 * 3600
+CLAIM_LEASE_S = 300
 
 
 def _now_iso(ts: Optional[float] = None) -> str:
@@ -219,6 +220,7 @@ class CronStore:
 
     def _init(self) -> None:
         with self._lock, self._session() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS agent_crons ("
                 "id TEXT PRIMARY KEY, owner_key TEXT NOT NULL, owner_id TEXT NOT NULL, "
@@ -227,6 +229,11 @@ class CronStore:
                 "last_run_at REAL, last_status TEXT NOT NULL DEFAULT '', "
                 "last_error TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, "
                 "updated_at REAL NOT NULL)")
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(agent_crons)")}
+            if "claim_id" not in columns:
+                conn.execute("ALTER TABLE agent_crons ADD COLUMN claim_id TEXT")
+            if "claim_until" not in columns:
+                conn.execute("ALTER TABLE agent_crons ADD COLUMN claim_until REAL NOT NULL DEFAULT 0")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_crons_owner "
                          "ON agent_crons(owner_key, enabled, next_run_at)")
 
@@ -315,7 +322,7 @@ class CronStore:
         with self._lock, self._session() as conn:
             conn.execute(
                 "UPDATE agent_crons SET name=?, schedule=?, action_json=?, enabled=?, "
-                "next_run_at=?, updated_at=? WHERE id=? AND owner_key=?",
+                "next_run_at=?, updated_at=?, claim_id=NULL, claim_until=0 WHERE id=? AND owner_key=?",
                 (name, schedule, json.dumps(action, ensure_ascii=False), 1 if enabled else 0,
                  next_at, now, str(job_id), _owner_hash(owner)))
             row = conn.execute("SELECT * FROM agent_crons WHERE id=?", (str(job_id),)).fetchone()
@@ -325,9 +332,9 @@ class CronStore:
         ts = time.time() if now is None else float(now)
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM agent_crons WHERE enabled=1 AND next_run_at<=? "
+                "SELECT * FROM agent_crons WHERE enabled=1 AND next_run_at<=? AND claim_until<=? "
                 "ORDER BY next_run_at LIMIT ?",
-                (ts, max(1, min(200, int(limit or 50))))).fetchall()
+                (ts, ts, max(1, min(200, int(limit or 50))))).fetchall()
         out = []
         for row in rows:
             item = self._row(row)
@@ -335,13 +342,26 @@ class CronStore:
             out.append(item)
         return out
 
+    def _claim(self, job: Dict[str, Any], now: float) -> bool:
+        """Claim one occurrence immediately before dispatch; do not shift its schedule."""
+        claim = secrets.token_hex(16)
+        with self._lock, self._session() as conn:
+            changed = conn.execute(
+                "UPDATE agent_crons SET claim_id=?, claim_until=? "
+                "WHERE id=? AND enabled=1 AND next_run_at=? AND updated_at=? AND claim_until<=?",
+                (claim, now + CLAIM_LEASE_S, job["id"], job["next_run_at"], job["updated_at"], now))
+            if changed.rowcount != 1:
+                return False
+        job["_claim_id"] = claim
+        return True
+
     def _mark_run(self, job: Dict[str, Any], status: str, error: str, now: float,
                   next_at: float) -> None:
         with self._lock, self._session() as conn:
             conn.execute(
                 "UPDATE agent_crons SET last_run_at=?, last_status=?, last_error=?, "
-                "next_run_at=?, updated_at=? WHERE id=?",
-                (now, status[:80], str(error or "")[:300], next_at, now, job["id"]))
+                "next_run_at=?, updated_at=?, claim_id=NULL, claim_until=0 WHERE id=? AND claim_id=?",
+                (now, status[:80], str(error or "")[:300], next_at, now, job["id"], job["_claim_id"]))
 
     def run_due(self, *, executor: Optional[Callable[[Dict[str, Any]], Any]] = None,
                 task_store: Optional[Any] = None,
@@ -350,25 +370,31 @@ class CronStore:
         ts = time.time() if now is None else float(now)
         results: List[Dict[str, Any]] = []
         for job in self.due(now=ts):
+            if not self._claim(job, ts if now is not None else time.time()):
+                continue
+            occurrence = "%s:%.6f" % (job["id"], job["next_run_at"])
             owner_id = str(job.pop("_owner_id") or "")
             action = job.get("action") or {}
             status, error, outcome = "ok", "", None
             try:
                 if callable(executor):
-                    outcome = executor({**job, "owner": owner_id})
+                    outcome = executor({**{k: v for k, v in job.items() if not k.startswith("_")},
+                                        "owner": owner_id, "idempotency_key": occurrence})
                 elif action.get("type") == "task":
                     if task_store is None:
                         raise RuntimeError("task_store required for task cron action")
                     task, created = task_store.submit(
                         owner_id, str(action.get("instructions") or "scheduled task"),
                         kind=str(action.get("kind") or "analysis"),
+                        idempotency_key=occurrence,
                         input={**dict(action.get("input") or {}), "cron_id": job["id"]})
                     outcome = {"task_id": task["task_id"], "bg_id": task.get("bg_id"),
                                "created": created}
                 elif action.get("type") == "notification":
-                    if task_store is not None:
-                        task_store.add_notification(
-                            owner_id, job["id"], "cron_fired",
+                    if task_store is None:
+                        raise RuntimeError("task_store required for notification")
+                    task_store.add_notification(
+                            owner_id, occurrence, "cron_fired",
                             str(action.get("message") or "scheduled notification"))
                     outcome = {"notified": True}
                 else:
