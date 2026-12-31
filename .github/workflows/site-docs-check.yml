@@ -1,0 +1,46 @@
+# Pull-request gate for derived site artefacts.
+# Same three --check commands as the nightly drift job in
+# docs-drift-nightly.yml, run on PRs that touch the site tree, its SSOT or the
+# generators, so stale generated pages / manifest-static.json fail before merge
+# instead of waiting for the nightly run.
+name: Site docs check
+
+on:
+  pull_request:
+    paths:
+      - 'src/web/site/**'
+      - 'data/site/analysis_tools.json'
+      - 'data/site/browser_tools.json'
+      - 'data/site/browser_tool_runners.json'
+      - 'scripts/build_analysis_docs.py'
+      - 'scripts/build_site_meta.py'
+      - 'scripts/build_static_manifest.py'
+      - 'scripts/site_pages.py'
+      - '.github/workflows/site-docs-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-docs-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Materialise site data mount
+        run: ln -s ../../../data/site src/web/site/data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify derived help artefacts are current
+        run: |
+          python scripts/build_analysis_docs.py --check
+          python scripts/build_site_meta.py --check
+          python scripts/build_static_manifest.py --check
