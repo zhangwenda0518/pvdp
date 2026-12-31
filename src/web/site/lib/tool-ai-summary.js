@@ -15,12 +15,14 @@
  *     result:  '#results-panel',                 // selector | element | function
  *     ready:   function () { return true; },     // optional
  *     inputs:  function () { return {...}; }     // optional (defaults to page controls)
+ *     ignore:  ['#hover-readout'],               // optional: transient hover-only nodes
+ *                                                // excluded from the result text/signature
  *   })
  * Known tool pages are auto-mounted from the AUTO table at the bottom.
  */
 (function (global) {
   'use strict';
-  if (global.PVDBToolSummary && global.PVDBToolSummary.version === '1.2.1') return;
+  if (global.PVDBToolSummary && global.PVDBToolSummary.version === '1.3.0') return;
 
   var API = '/api/tools/ai-summary';
   var MAX_RESULT_CHARS = 14000;
@@ -68,30 +70,55 @@
     if (document.getElementById(STYLE_ID)) return;
     var css = [
       '.pv-ai-summary-slot{display:inline-flex;align-items:center;vertical-align:middle;margin-left:8px}',
-      '.pv-ai-summary-btn{display:inline-flex;align-items:center;gap:5px;padding:3px 10px 3px 7px;border:1px solid #b9d8c9;border-radius:999px;background:#f2faf6;color:#17603f;font-family:inherit;font-weight:600;font-size:12px;line-height:1.5;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s,box-shadow .15s}',
-      '.pv-ai-summary-btn:hover{background:#e3f4ea;border-color:#7cbd9d;box-shadow:0 1px 4px rgba(23,96,63,.16)}',
+      /* trigger pill shown next to the result-card title */
+      '.pv-ai-summary-btn{display:inline-flex;align-items:center;gap:5px;padding:3px 11px 3px 8px;border:1px solid #b3d7c5;border-radius:999px;background:#f1faf5;color:#0f5a3e;font-family:inherit;font-weight:600;font-size:12px;line-height:1.5;letter-spacing:.01em;cursor:pointer;white-space:nowrap;box-shadow:inset 0 1px 0 rgba(255,255,255,.7);transition:background .16s,border-color .16s,box-shadow .16s,color .16s}',
+      '.pv-ai-summary-btn:hover{background:#e3f4ea;border-color:#6fb597;color:#0b4a33;box-shadow:0 2px 6px rgba(18,98,68,.16)}',
+      '.pv-ai-summary-btn:active{background:#d8efe2}',
       '.pv-ai-summary-btn:focus-visible{outline:2px solid #1a7f52;outline-offset:2px}',
       '.pv-ai-summary-btn[disabled]{opacity:.72;cursor:progress}',
-      '.pv-ai-summary-btn svg{width:14px;height:14px;flex:none}',
-      '.pv-ai-summary-panel{margin:10px 0 14px;border:1px solid #cfe5d9;border-left:4px solid #1f7a55;border-radius:10px;background:#f7fcf9;padding:12px 14px;box-shadow:0 1px 4px rgba(20,60,45,.06)}',
-      '.pv-ai-summary-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}',
-      '.pv-ai-summary-title{font-weight:700;color:#145c3d;font-size:13px;line-height:1.4;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;flex:none}',
-      '.pv-ai-summary-title svg{width:14px;height:14px;flex:none}',
-      '.pv-ai-summary-badge{font-size:11px;color:#4d6d61;background:#e8f4ee;border-radius:999px;padding:1px 7px;white-space:nowrap}',
-      '.pv-ai-summary-actions{margin-left:auto;display:inline-flex;gap:6px}',
-      '.pv-ai-summary-mini{border:1px solid #cfe0d8;background:#fff;color:#215743;border-radius:6px;font-family:inherit;font-weight:500;font-size:11px;line-height:1.6;padding:2px 8px;cursor:pointer;white-space:nowrap}',
-      '.pv-ai-summary-mini:hover{background:#eef7f2}',
-      '.pv-ai-summary-body{display:grid;gap:8px}',
-      '.pv-ai-summary-section{padding-top:7px;border-top:1px dashed #d6e8de}',
-      '.pv-ai-summary-section:first-child{border-top:0;padding-top:0}',
-      '.pv-ai-summary-label{margin:0 0 2px;color:#215743;font-size:12px;font-weight:700;letter-spacing:.01em}',
-      '.pv-ai-summary-text{color:#173b30;font-size:13px;line-height:1.62;white-space:pre-wrap;overflow-wrap:anywhere}',
-      '.pv-ai-summary-foot{margin-top:8px;color:#567267;font-size:11px;line-height:1.5}',
-      '.pv-ai-summary-warn{color:#8a5a00;background:#fff8e6;border:1px solid #f0dcae;border-radius:6px;padding:4px 8px;font-size:12px}',
-      '.pv-ai-summary-loading{display:inline-flex;align-items:center;gap:8px;color:#215743;font-size:13px}',
-      '.pv-ai-summary-spin{width:14px;height:14px;border:2px solid #b9d8c9;border-top-color:#1f7a55;border-radius:50%;animation:pv-ai-spin .8s linear infinite}',
+      '.pv-ai-summary-btn svg{width:14px;height:14px;flex:none;fill:#17875c}',
+      '.pv-ai-summary-btn[disabled] svg{animation:pv-ai-pulse 1.1s ease-in-out infinite}',
+      /* summary card: soft mint wash fading to white, top accent bar */
+      '.pv-ai-summary-panel{position:relative;margin:10px 0 16px;padding:15px 16px 13px;border:1px solid #cfe3d8;border-radius:14px;background-color:#fbfdfc;background-image:radial-gradient(440px 150px at 100% 0%,rgba(52,166,121,.10),rgba(52,166,121,0) 72%),linear-gradient(180deg,#f1f9f5 0%,#fbfdfc 112px);box-shadow:0 1px 2px rgba(16,64,44,.05),0 12px 28px -20px rgba(16,64,44,.42)}',
+      '.pv-ai-summary-panel::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;border-radius:14px 14px 0 0;background:linear-gradient(90deg,#0f6a49 0%,#1f9c6f 34%,#59c79c 68%,rgba(89,199,156,0) 100%);pointer-events:none}',
+      /* header row: mark + title + status badge + ghost actions */
+      '.pv-ai-summary-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-bottom:12px}',
+      '.pv-ai-summary-title{display:inline-flex;align-items:center;gap:7px;flex:none;white-space:nowrap;font-weight:700;font-size:14px;line-height:1.4;letter-spacing:.005em;color:#0f4d37}',
+      '.pv-ai-summary-mark{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;flex:none;border-radius:7px;background:linear-gradient(135deg,#1c9167 0%,#0d5a40 100%);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 1px 2px rgba(10,70,48,.3)}',
+      '.pv-ai-summary-mark svg{width:13px;height:13px;display:block;fill:currentColor}',
+      '.pv-ai-summary-badge{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:500;line-height:1.5;letter-spacing:.01em;color:#2f5d4f;background:#edf6f1;border:1px solid #d5e8dd;border-radius:999px;padding:2px 10px 2px 8px;white-space:nowrap}',
+      '.pv-ai-summary-badge::before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:#22a36d}',
+      '.pv-ai-summary-badge-warn{color:#7a5a12;background:#fff6e0;border-color:#f0dcae}',
+      '.pv-ai-summary-badge-warn::before{background:#d9981f}',
+      '.pv-ai-summary-actions{margin-left:auto;display:inline-flex;align-items:center;gap:2px}',
+      '.pv-ai-summary-mini{display:inline-flex;align-items:center;gap:4px;border:1px solid transparent;background:transparent;color:#2a5a49;border-radius:8px;font-family:inherit;font-weight:500;font-size:12px;line-height:1.5;padding:4px 8px;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s,border-color .15s}',
+      '.pv-ai-summary-mini:hover{background:#e9f4ee;color:#164c39}',
+      '.pv-ai-summary-mini:active{background:#ddeee5}',
+      '.pv-ai-summary-mini:focus-visible{outline:2px solid #1a7f52;outline-offset:1px}',
+      '.pv-ai-summary-mini svg{width:13px;height:13px;flex:none;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}',
+      '.pv-ai-summary-mini.is-copied{color:#0e6b4a;background:#e4f5ec}',
+      '.pv-ai-summary-retry{margin-top:10px;padding:5px 13px;border-color:#125c42;background:#125c42;color:#fff;font-weight:600}',
+      '.pv-ai-summary-mini.pv-ai-summary-retry:hover{background:#0d4c36;border-color:#0d4c36;color:#fff}',
+      '.pv-ai-summary-mini.pv-ai-summary-retry:active{background:#0a3f2d;border-color:#0a3f2d}',
+      /* five numbered sections: index chip + uppercase kicker + fading rule + body copy */
+      '.pv-ai-summary-body{display:grid;gap:13px}',
+      '.pv-ai-summary-section{min-width:0}',
+      '.pv-ai-summary-sec-head{display:flex;align-items:center;gap:8px;margin:0 0 5px;min-width:0}',
+      '.pv-ai-summary-index{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:24px;padding:2px 6px;border:1px solid #cfe6d9;border-radius:6px;background:#e6f3ec;color:#1b6a50;font-size:10px;font-weight:700;line-height:1.4;letter-spacing:.04em;font-variant-numeric:tabular-nums}',
+      '.pv-ai-summary-label{margin:0;color:#174f3a;font-size:12px;font-weight:700;line-height:1.4;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}',
+      '.pv-ai-summary-rule{flex:1 1 16px;min-width:12px;height:1px;border-radius:1px;background:linear-gradient(90deg,#d6e7de 0%,rgba(214,231,222,0) 100%)}',
+      '.pv-ai-summary-text{color:#1f3d33;font-size:13.5px;line-height:1.7;letter-spacing:.002em;white-space:pre-wrap;overflow-wrap:anywhere}',
+      /* footer note, fallback/error callout, loading row */
+      '.pv-ai-summary-zh .pv-ai-summary-label{letter-spacing:.02em}',
+      '.pv-ai-summary-zh .pv-ai-summary-text{line-height:1.78;letter-spacing:0}',
+      '.pv-ai-summary-foot{display:flex;align-items:flex-start;gap:6px;margin-top:13px;padding-top:10px;border-top:1px solid #e1ede7;color:#4b675b;font-size:11px;line-height:1.55}',
+      '.pv-ai-summary-foot svg{width:13px;height:13px;flex:none;margin-top:1px;fill:none;stroke:#5a7a6c;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}',
+      '.pv-ai-summary-warn{color:#7a5200;background:#fff8e6;border:1px solid #f0dca8;border-left:3px solid #d9981f;border-radius:8px;padding:7px 11px;font-size:12px;line-height:1.55;overflow-wrap:anywhere}',
+      '.pv-ai-summary-loading{display:flex;align-items:center;gap:10px;padding:2px 0;color:#16573f;font-size:13px;font-weight:500;line-height:1.5}',
+      '.pv-ai-summary-spin{width:16px;height:16px;flex:none;box-sizing:border-box;border:2px solid #cfe6d9;border-top-color:#1f8a61;border-radius:50%;animation:pv-ai-spin .8s linear infinite}',
       '@keyframes pv-ai-spin{to{transform:rotate(360deg)}}',
-      '@media (prefers-reduced-motion:reduce){.pv-ai-summary-spin{animation:none}}'
+      '@keyframes pv-ai-pulse{0%,100%{opacity:1}50%{opacity:.4}}',
+      '@media (prefers-reduced-motion:reduce){.pv-ai-summary-spin,.pv-ai-summary-btn[disabled] svg{animation:none}.pv-ai-summary-btn,.pv-ai-summary-mini{transition:none}}'
     ].join('\n');
     var style = document.createElement('style');
     style.id = STYLE_ID;
@@ -110,6 +137,27 @@
     var p2 = document.createElementNS(ns, 'path');
     p2.setAttribute('d', 'M18.5 14l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z');
     svg.appendChild(p1); svg.appendChild(p2);
+    return svg;
+  }
+
+  // Stroke icons for the panel's inline actions and footer (no external assets).
+  var ICON_PATHS = {
+    copy: ['M9 9h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z', 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'],
+    refresh: ['M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8', 'M21 3v5h-5'],
+    close: ['M6 6l12 12', 'M18 6L6 18'],
+    info: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M12 16.5V11', 'M12 8h.01']
+  };
+  function lineIcon(kind) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    (ICON_PATHS[kind] || []).forEach(function (d) {
+      var path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      svg.appendChild(path);
+    });
     return svg;
   }
 
@@ -138,10 +186,20 @@
   function norm(text) { return String(text == null ? '' : text).replace(/\s+/g, ' ').trim(); }
 
   /* ---------- DOM to compact structured text ---------- */
-  function serializeResult(root, maxChars) {
+  function serializeResult(root, maxChars, ignore) {
     var out = [];
     var used = 0;
     var limit = maxChars || MAX_RESULT_CHARS;
+    var skip = [];
+    if (typeof ignore === 'string') skip = [ignore];
+    else if (ignore && ignore.length) skip = ignore;
+    function ignored(node) {
+      if (!skip.length || !node.matches) return false;
+      for (var k = 0; k < skip.length; k++) {
+        try { if (node.matches(skip[k])) return true; } catch (e) { /* invalid selector */ }
+      }
+      return false;
+    }
     function push(line) {
       line = String(line || '').replace(/[ \t]+/g, ' ').replace(/\s+$/, '');
       if (!line.trim()) return true;
@@ -183,6 +241,7 @@
       var tag = String(node.tagName || '').toLowerCase();
       if (node !== root && isHiddenNode(node)) return;
       if (node !== root && node.classList && (node.classList.contains('pv-ai-summary-slot') || node.classList.contains('pv-ai-summary-panel'))) return;
+      if (node !== root && ignored(node)) return;
       if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'template') return;
       if (tag === 'table') { tableLines(node); return; }
       if (tag === 'svg' || tag === 'canvas') {
@@ -351,6 +410,10 @@
     panel.setAttribute('role', 'region');
     panel.setAttribute('aria-live', 'polite');
     panel.setAttribute('aria-label', 'AI Summary');
+    // The summary already follows the active UI language. Keep the site-wide
+    // i18n text rewriter (i18n.js skips [translate="no"]) away from it: its
+    // bilingual heuristics can otherwise truncate free-form AI prose.
+    panel.setAttribute('translate', 'no');
     var anchor = panelAfter(state.heading);
     anchor.parentNode.insertBefore(panel, anchor.nextSibling);
     state.panel = panel;
@@ -368,69 +431,123 @@
   function renderError(state, message) {
     var panel = buildPanel(state);
     panel.appendChild(el('div', 'pv-ai-summary-warn', t('error') + ': ' + String(message || '')));
-    var retry = el('button', 'pv-ai-summary-mini', t('retry'));
+    var retry = el('button', 'pv-ai-summary-mini pv-ai-summary-retry');
     retry.type = 'button';
-    retry.style.marginTop = '8px';
+    retry.appendChild(lineIcon('refresh'));
+    retry.appendChild(el('span', '', t('retry')));
     retry.addEventListener('click', function () { runSummary(state, true); });
     panel.appendChild(retry);
+  }
+
+  function actionButton(label, kind) {
+    var btn = el('button', 'pv-ai-summary-mini');
+    btn.type = 'button';
+    btn.appendChild(lineIcon(kind));
+    btn.appendChild(el('span', '', label));
+    return btn;
+  }
+
+  function markCopied(btn) {
+    if (!btn) return;
+    var label = btn.querySelector('span');
+    if (!label) return;
+    if (!btn._pvLabel) btn._pvLabel = label.textContent;
+    label.textContent = t('copied');
+    btn.classList.add('is-copied');
+    if (btn._pvTimer) clearTimeout(btn._pvTimer);
+    btn._pvTimer = setTimeout(function () {
+      label.textContent = btn._pvLabel;
+      btn.classList.remove('is-copied');
+      btn._pvTimer = null;
+    }, 1400);
+  }
+
+  function legacyCopy(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.top = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand && document.execCommand('copy');
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (e) { return false; }
   }
 
   function copyText(text, btn) {
     try {
       if (global.navigator && global.navigator.clipboard && global.navigator.clipboard.writeText) {
-        global.navigator.clipboard.writeText(text).then(function () {
-          var old = btn.textContent; btn.textContent = t('copied'); setTimeout(function () { btn.textContent = old; }, 1400);
+        global.navigator.clipboard.writeText(text).then(function () { markCopied(btn); }, function () {
+          if (legacyCopy(text)) markCopied(btn);
         });
+        return;
       }
     } catch (e) { /* ignore */ }
+    if (legacyCopy(text)) markCopied(btn);
   }
 
   function renderSummary(state, summary) {
     var panel = buildPanel(state);
-    var l = lang();
+    if (lang() === 'zh') panel.classList.add('pv-ai-summary-zh');
+    var fallback = !!(summary && summary.generated_by === 'deterministic_fallback');
     var head = el('div', 'pv-ai-summary-head');
     var title = el('span', 'pv-ai-summary-title');
-    title.appendChild(sparkleSvg());
-    title.appendChild(el('span', '', 'AI Summary'));
+    var mark = el('span', 'pv-ai-summary-mark');
+    mark.appendChild(sparkleSvg());
+    title.appendChild(mark);
+    title.appendChild(el('span', 'pv-ai-summary-title-text', 'AI Summary'));
     head.appendChild(title);
-    var badge = summary && summary.generated_by === 'deterministic_fallback' ? pick('excerpt fallback', '摘录回退') : pick('generated for this result', '基于本次结果生成');
-    head.appendChild(el('span', 'pv-ai-summary-badge', badge));
+    var badge = el('span', 'pv-ai-summary-badge' + (fallback ? ' pv-ai-summary-badge-warn' : ''),
+      fallback ? pick('excerpt fallback', '摘录回退') : pick('generated for this result', '基于本次结果生成'));
+    head.appendChild(badge);
     var actions = el('span', 'pv-ai-summary-actions');
-    var copy = el('button', 'pv-ai-summary-mini', t('copy'));
-    copy.type = 'button';
-    var regen = el('button', 'pv-ai-summary-mini', t('regenerate'));
-    regen.type = 'button';
-    var close = el('button', 'pv-ai-summary-mini', t('close'));
-    close.type = 'button';
+    var copy = actionButton(t('copy'), 'copy');
+    var regen = actionButton(t('regenerate'), 'refresh');
+    var close = actionButton(t('close'), 'close');
     actions.appendChild(copy); actions.appendChild(regen); actions.appendChild(close);
     head.appendChild(actions);
     panel.appendChild(head);
     var body = el('div', 'pv-ai-summary-body');
     var fields = ['background', 'input', 'method', 'output', 'discussion'];
+    var n = 0;
     fields.forEach(function (key) {
       var value = summary && summary[key];
       if (!value) return;
+      n += 1;
       var sec = el('section', 'pv-ai-summary-section');
-      sec.appendChild(el('h4', 'pv-ai-summary-label', t(key)));
+      var row = el('div', 'pv-ai-summary-sec-head');
+      var idx = el('span', 'pv-ai-summary-index', '0' + n);
+      idx.setAttribute('aria-hidden', 'true');
+      row.appendChild(idx);
+      row.appendChild(el('h4', 'pv-ai-summary-label', t(key)));
+      var rule = el('span', 'pv-ai-summary-rule');
+      rule.setAttribute('aria-hidden', 'true');
+      row.appendChild(rule);
+      sec.appendChild(row);
       sec.appendChild(el('div', 'pv-ai-summary-text', String(value)));
       body.appendChild(sec);
     });
+    if (fallback) body.appendChild(el('div', 'pv-ai-summary-warn', t('fallback')));
     panel.appendChild(body);
-    if (summary && summary.generated_by === 'deterministic_fallback') {
-      panel.appendChild(el('div', 'pv-ai-summary-warn', t('fallback')));
-    }
     var plain = fields.map(function (k) { return summary && summary[k] ? t(k) + ': ' + summary[k] : ''; }).filter(Boolean).join('\n\n');
     copy.addEventListener('click', function () { copyText(plain, copy); });
     regen.addEventListener('click', function () { runSummary(state, true); });
     close.addEventListener('click', function () { closePanel(state); });
-    panel.appendChild(el('div', 'pv-ai-summary-foot', t('note')));
+    var foot = el('div', 'pv-ai-summary-foot');
+    foot.appendChild(lineIcon('info'));
+    foot.appendChild(el('span', '', t('note')));
+    panel.appendChild(foot);
   }
 
   function runSummary(state, force) {
     if (state.busy) return;
     var cfg = state.cfg;
     var root = resultContainer(state.heading, cfg.result);
-    var text = serializeResult(root);
+    var text = serializeResult(root, null, cfg.ignore || null);
     if (!text) { renderError(state, t('empty')); return; }
     var sig = hashText(text);
     if (!force && state.sig === sig && state.data) { renderSummary(state, state.data); return; }
@@ -469,7 +586,7 @@
     if (!state || !state.cfg || !state.heading || !isVisible(state.heading)) return null;
     var cfg = state.cfg;
     var root = resultContainer(state.heading, cfg.result);
-    var text = serializeResult(root);
+    var text = serializeResult(root, null, cfg.ignore || null);
     if (!text) return null;
     var inputs = {};
     try { inputs = typeof cfg.inputs === 'function' ? cfg.inputs() : collectInputs(); } catch (e) { inputs = {}; }
@@ -798,6 +915,9 @@
       method: 'In-browser Pyodide pipeline: MAFFT alignment, conserved region/primer-site search and Primer3 primer selection, tiled amplicon scheme optimization and coverage checks.',
       headings: ['#results-title'],
       result: '#results',
+      // #map-detail is a hover readout: pointing at an amplicon rewrites it, so it
+      // must not take part in the cached-result signature.
+      ignore: ['#map-detail'],
       ready: function (heading) {
         var v = document.getElementById('verdict');
         var rs = document.getElementById('results');
@@ -835,7 +955,7 @@
           attach({
             tool: rule.tool, toolName: rule.toolName, toolDescription: rule.toolDescription,
             heading: node, result: res, ready: rule.ready || null,
-            inputs: rule.inputs || null, method: rule.method || ''
+            inputs: rule.inputs || null, method: rule.method || '', ignore: rule.ignore || null
           });
         }
       });
@@ -857,7 +977,7 @@
   else startAuto();
 
   global.PVDBToolSummary = {
-    version: '1.2.1',
+    version: '1.3.0',
     attach: attach,
     scan: scan,
     serializeResult: serializeResult,
