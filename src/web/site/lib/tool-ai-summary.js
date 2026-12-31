@@ -17,12 +17,13 @@
  *     inputs:  function () { return {...}; }     // optional (defaults to page controls)
  *     ignore:  ['#hover-readout'],               // optional: transient hover-only nodes
  *                                                // excluded from the result text/signature
+ *     theme:   'vhir'                            // optional: page colour theme
  *   })
  * Known tool pages are auto-mounted from the AUTO table at the bottom.
  */
 (function (global) {
   'use strict';
-  if (global.PVDBToolSummary && global.PVDBToolSummary.version === '1.3.0') return;
+  if (global.PVDBToolSummary && global.PVDBToolSummary.version === '1.4.0') return;
 
   var API = '/api/tools/ai-summary';
   var MAX_RESULT_CHARS = 14000;
@@ -118,6 +119,36 @@
       '.pv-ai-summary-spin{width:16px;height:16px;flex:none;box-sizing:border-box;border:2px solid #cfe6d9;border-top-color:#1f8a61;border-radius:50%;animation:pv-ai-spin .8s linear infinite}',
       '@keyframes pv-ai-spin{to{transform:rotate(360deg)}}',
       '@keyframes pv-ai-pulse{0%,100%{opacity:1}50%{opacity:.4}}',
+      /* optional per-page theme: VHIR brand magenta (#a2018d / #7b0163) */
+      '.pv-ai-summary-btn.pv-ai-summary-theme-vhir{border-color:#e2b9d8;background:#fdf4fa;color:#7b0163}',
+      '.pv-ai-summary-btn.pv-ai-summary-theme-vhir svg{fill:#a2018d}',
+      '.pv-ai-summary-btn.pv-ai-summary-theme-vhir:hover{background:#f9e6f4;border-color:#c78ab8;color:#66014f;box-shadow:0 2px 6px rgba(162,1,141,.18)}',
+      '.pv-ai-summary-btn.pv-ai-summary-theme-vhir:active{background:#f4d7ec}',
+      '.pv-ai-summary-btn.pv-ai-summary-theme-vhir:focus-visible{outline-color:#a2018d}',
+      '.pv-ai-summary-panel.pv-ai-summary-theme-vhir{border-color:#ecd5e6;background-color:#fefcfe;background-image:radial-gradient(440px 150px at 100% 0%,rgba(190,40,168,.10),rgba(190,40,168,0) 72%),linear-gradient(180deg,#fbf2f9 0%,#fefcfe 112px);box-shadow:0 1px 2px rgba(70,10,60,.05),0 12px 28px -20px rgba(70,10,60,.42)}',
+      '.pv-ai-summary-panel.pv-ai-summary-theme-vhir::before{background:linear-gradient(90deg,#7b0163 0%,#a2018d 34%,#d24fc0 68%,rgba(210,79,192,0) 100%)}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-title{color:#6b0259}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-mark{background:linear-gradient(135deg,#b81ea6 0%,#7b0163 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 1px 2px rgba(80,10,70,.3)}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-badge{color:#6f135e;background:#f9e7f5;border-color:#efd2e8}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-badge::before{background:#a2018d}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-badge-warn{color:#7a5a12;background:#fff6e0;border-color:#f0dcae}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-badge-warn::before{background:#d9981f}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-mini{color:#6e1b5f}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-mini:hover{background:#f9e7f5;color:#5b104e}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-mini:active{background:#f4d7ec}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-mini:focus-visible{outline-color:#a2018d}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-mini.is-copied{color:#8a1175;background:#f7e0f2}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-mini.pv-ai-summary-retry{background:#7b0163;border-color:#7b0163;color:#fff}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-mini.pv-ai-summary-retry:hover{background:#66014f;border-color:#66014f;color:#fff}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-mini.pv-ai-summary-retry:active{background:#580044;border-color:#580044}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-index{color:#8a1175;background:#f7e4f3;border-color:#ecd0e4}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-label{color:#6b0259}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-rule{background:linear-gradient(90deg,#ecd0e4 0%,rgba(236,208,228,0) 100%)}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-text{color:#2e252e}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-foot{border-top-color:#eee0ea;color:#5d4f5a}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-foot svg{stroke:#7b6b77}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-loading{color:#6b0259}',
+      '.pv-ai-summary-theme-vhir .pv-ai-summary-spin{border-color:#f0d6ea;border-top-color:#a2018d}',
       '@media (prefers-reduced-motion:reduce){.pv-ai-summary-spin,.pv-ai-summary-btn[disabled] svg{animation:none}.pv-ai-summary-btn,.pv-ai-summary-mini{transition:none}}'
     ].join('\n');
     var style = document.createElement('style');
@@ -384,8 +415,10 @@
     }
     injectStyle();
     heading.setAttribute('data-pv-ai-summary', '1');
+    var themeKey = String(cfg.theme || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    var theme = themeKey ? 'pv-ai-summary-theme-' + themeKey : '';
     var slot = el('span', 'pv-ai-summary-slot');
-    var btn = el('button', 'pv-ai-summary-btn');
+    var btn = el('button', 'pv-ai-summary-btn' + (theme ? ' ' + theme : ''));
     btn.type = 'button';
     btn.title = t('buttonTitle');
     btn.setAttribute('aria-label', pick('AI Summary of this result', '对本结果生成 AI Summary'));
@@ -393,7 +426,7 @@
     btn.appendChild(el('span', '', t('button')));
     slot.appendChild(btn);
     heading.appendChild(slot);
-    var state = { cfg: cfg, heading: heading, btn: btn, panel: null, sig: '', busy: false, data: null };
+    var state = { cfg: cfg, heading: heading, btn: btn, panel: null, sig: '', busy: false, data: null, theme: theme || null };
     btn.addEventListener('click', function () { runSummary(state, false); });
     mounted.push(state);
     return state;
@@ -406,7 +439,7 @@
 
   function buildPanel(state) {
     closePanel(state);
-    var panel = el('div', 'pv-ai-summary-panel');
+    var panel = el('div', 'pv-ai-summary-panel' + (state.theme ? ' ' + state.theme : ''));
     panel.setAttribute('role', 'region');
     panel.setAttribute('aria-live', 'polite');
     panel.setAttribute('aria-label', 'AI Summary');
@@ -918,6 +951,7 @@
       // #map-detail is a hover readout: pointing at an amplicon rewrites it, so it
       // must not take part in the cached-result signature.
       ignore: ['#map-detail'],
+      theme: 'vhir',
       ready: function (heading) {
         var v = document.getElementById('verdict');
         var rs = document.getElementById('results');
@@ -955,7 +989,8 @@
           attach({
             tool: rule.tool, toolName: rule.toolName, toolDescription: rule.toolDescription,
             heading: node, result: res, ready: rule.ready || null,
-            inputs: rule.inputs || null, method: rule.method || '', ignore: rule.ignore || null
+            inputs: rule.inputs || null, method: rule.method || '', ignore: rule.ignore || null,
+            theme: rule.theme || null
           });
         }
       });
@@ -977,7 +1012,7 @@
   else startAuto();
 
   global.PVDBToolSummary = {
-    version: '1.3.0',
+    version: '1.4.0',
     attach: attach,
     scan: scan,
     serializeResult: serializeResult,
