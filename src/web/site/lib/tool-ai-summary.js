@@ -68,24 +68,25 @@
     if (document.getElementById(STYLE_ID)) return;
     var css = [
       '.pv-ai-summary-slot{display:inline-flex;align-items:center;vertical-align:middle;margin-left:8px}',
-      '.pv-ai-summary-btn{display:inline-flex;align-items:center;gap:5px;padding:3px 10px 3px 7px;border:1px solid #b9d8c9;border-radius:999px;background:#f2faf6;color:#17603f;font:600 12px/1.5 inherit;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s,box-shadow .15s}',
+      '.pv-ai-summary-btn{display:inline-flex;align-items:center;gap:5px;padding:3px 10px 3px 7px;border:1px solid #b9d8c9;border-radius:999px;background:#f2faf6;color:#17603f;font-family:inherit;font-weight:600;font-size:12px;line-height:1.5;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s,box-shadow .15s}',
       '.pv-ai-summary-btn:hover{background:#e3f4ea;border-color:#7cbd9d;box-shadow:0 1px 4px rgba(23,96,63,.16)}',
       '.pv-ai-summary-btn:focus-visible{outline:2px solid #1a7f52;outline-offset:2px}',
       '.pv-ai-summary-btn[disabled]{opacity:.72;cursor:progress}',
       '.pv-ai-summary-btn svg{width:14px;height:14px;flex:none}',
       '.pv-ai-summary-panel{margin:10px 0 14px;border:1px solid #cfe5d9;border-left:4px solid #1f7a55;border-radius:10px;background:#f7fcf9;padding:12px 14px;box-shadow:0 1px 4px rgba(20,60,45,.06)}',
       '.pv-ai-summary-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}',
-      '.pv-ai-summary-title{font-weight:700;color:#145c3d;font-size:13px;display:inline-flex;align-items:center;gap:5px}',
-      '.pv-ai-summary-badge{font-size:11px;color:#54766a;background:#e8f4ee;border-radius:999px;padding:1px 7px}',
+      '.pv-ai-summary-title{font-weight:700;color:#145c3d;font-size:13px;line-height:1.4;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;flex:none}',
+      '.pv-ai-summary-title svg{width:14px;height:14px;flex:none}',
+      '.pv-ai-summary-badge{font-size:11px;color:#4d6d61;background:#e8f4ee;border-radius:999px;padding:1px 7px;white-space:nowrap}',
       '.pv-ai-summary-actions{margin-left:auto;display:inline-flex;gap:6px}',
-      '.pv-ai-summary-mini{border:1px solid #cfe0d8;background:#fff;color:#215743;border-radius:6px;font:500 11px/1.6 inherit;padding:2px 8px;cursor:pointer}',
+      '.pv-ai-summary-mini{border:1px solid #cfe0d8;background:#fff;color:#215743;border-radius:6px;font-family:inherit;font-weight:500;font-size:11px;line-height:1.6;padding:2px 8px;cursor:pointer;white-space:nowrap}',
       '.pv-ai-summary-mini:hover{background:#eef7f2}',
       '.pv-ai-summary-body{display:grid;gap:8px}',
       '.pv-ai-summary-section{padding-top:7px;border-top:1px dashed #d6e8de}',
       '.pv-ai-summary-section:first-child{border-top:0;padding-top:0}',
       '.pv-ai-summary-label{margin:0 0 2px;color:#215743;font-size:12px;font-weight:700;letter-spacing:.01em}',
       '.pv-ai-summary-text{color:#173b30;font-size:13px;line-height:1.62;white-space:pre-wrap;overflow-wrap:anywhere}',
-      '.pv-ai-summary-foot{margin-top:8px;color:#5d7a6e;font-size:11px;line-height:1.5}',
+      '.pv-ai-summary-foot{margin-top:8px;color:#567267;font-size:11px;line-height:1.5}',
       '.pv-ai-summary-warn{color:#8a5a00;background:#fff8e6;border:1px solid #f0dcae;border-radius:6px;padding:4px 8px;font-size:12px}',
       '.pv-ai-summary-loading{display:inline-flex;align-items:center;gap:8px;color:#215743;font-size:13px}',
       '.pv-ai-summary-spin{width:14px;height:14px;border:2px solid #b9d8c9;border-top-color:#1f7a55;border-radius:50%;animation:pv-ai-spin .8s linear infinite}',
@@ -799,7 +800,14 @@
       result: '#results',
       ready: function (heading) {
         var v = document.getElementById('verdict');
-        return !!(v && /\bplan\b/.test(String(v.className || '')) && isVisible(heading));
+        var rs = document.getElementById('results');
+        if (!v || !rs || !isVisible(heading)) return false;
+        // While Pyodide/MAFFT/Primer3 are still running, #verdict carries the "plan"
+        // class and the "Working on it on your computer..." placeholder, with no
+        // amplicon table rows yet. When the design finishes the class flips to
+        // "verdict" and the amplicon table is populated; only then offer AI Summary.
+        if (/Working on it on your computer/i.test(String(v.textContent || ''))) return false;
+        return rs.querySelectorAll('table tr').length > 0;
       }
     }
   ];
